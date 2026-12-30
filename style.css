@@ -106,6 +106,13 @@ button:disabled { opacity: .3; cursor: default; }
 .cats button { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 12px; text-align: left; border-bottom: 1px solid var(--line); }
 .cats .chip { width: 24px; height: 24px; border-radius: 4px; flex: none; }
 .cats .name { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+summary { display: flex; align-items: center; gap: 10px; min-height: 52px; font-weight: 600; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ''; width: 9px; height: 9px; margin: 0 9px 0 6px; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: rotate(-45deg); transition: transform .2s; }
+details[open] > summary::before { transform: rotate(45deg); }
+.cats .split { display: flex; border-bottom: 1px solid var(--line); }
+.cats .split button { flex: 1; min-width: 0; border: 0; }
+.cats .split .restore { flex: none; width: auto; padding: 0 0 0 16px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .btn { min-height: 48px; padding: 0 18px; border-radius: 10px; font-weight: 700; background: var(--raised); border: 1px solid var(--line); }
 .btn.main { background: var(--ink); color: var(--ground); border-color: var(--ink); }
 .btn.danger { color: var(--danger); }

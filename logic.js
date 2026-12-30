@@ -2,7 +2,7 @@
 //
 // state = {
 //   version: 1,
-//   categories: [{ id, name, color, goalHours, hidden }],
+//   categories: [{ id, name, color, goalHours, archived }],
 //   labels:     [name],                                              // every label, in the order added
 //   entries:    [{ id, categoryId, labels: [name], start, end, note, tz }]   // end === null: running
 // }
@@ -30,7 +30,7 @@ const Logic = (() => {
     categories: [
       ['classes', 'Classes', COLORS[0]], ['work', 'Work', COLORS[1]],
       ['relaxing', 'Relaxing', COLORS[2]], ['sleeping', 'Sleeping', COLORS[3]],
-    ].map(([id, name, color]) => ({ id, name, color, goalHours: null, hidden: false })),
+    ].map(([id, name, color]) => ({ id, name, color, goalHours: null, archived: false })),
     labels: [],
     entries: [],
   });
@@ -144,7 +144,7 @@ const Logic = (() => {
       throw new Error('That file isn’t an Hours backup. Choose a file named hours-backup.');
     const categories = d.categories.filter(c => c && typeof c.id === 'string' && typeof c.name === 'string').map(c => ({
       id: c.id, name: c.name, color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color.toUpperCase() : COLORS[4],
-      goalHours: c.goalHours > 0 ? Number(c.goalHours) : null, hidden: !!c.hidden,
+      goalHours: c.goalHours > 0 ? Number(c.goalHours) : null, archived: !!(c.archived ?? c.hidden), // called hidden in the first versions
     }));
     const ids = new Set(categories.map(c => c.id));
     // Backups from before labels existed have none, which is fine.

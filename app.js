@@ -1,7 +1,7 @@
 const L = Logic, KEY = 'hours.v1', BACKUP_KEY = 'hours.lastBackup';
 const $ = q => document.querySelector(q);
 const view = $('#view'), sheet = $('#sheet'), toast = $('#toast');
-let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay;
+let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay, archiveOpen = false;
 
 // ---------- storage ----------
 let state = load();
@@ -58,7 +58,7 @@ function drawNow(now) {
   const active = r && r.categoryId;
   const installHint = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
     ? '<p class="hint">Add Hours to your Home Screen before you start: tap Share, then Add to Home Screen. The Home Screen app keeps its own data, so anything logged here won’t carry over.</p>' : '';
-  const cats = state.categories.filter(c => !c.hidden || c.id === active);
+  const cats = state.categories.filter(c => !c.archived || c.id === active);
   return `<div class="today"><div class="top"><h1>${date(now, { weekday: 'long' })}</h1><span class="soft">${date(now, { day: 'numeric', month: 'long' })}</span></div>
     <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}
     <div class="fields">${cats.map(c => c.id === active
@@ -98,7 +98,7 @@ function drawDay(now) {
 
 function drawWeek(now) {
   const from = L.weekStart(now, weekOff), to = L.weekStart(now, weekOff + 1), sums = L.totals(state, from, to, now), byLabel = L.labelTotals(state, from, to, now);
-  const cats = state.categories.filter(c => !c.hidden || sums[c.id]);
+  const cats = state.categories.filter(c => !c.archived || sums[c.id]);
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => L.dayStart(from, i));
   const range = `${date(from, { day: 'numeric', month: 'short' })} to ${date(days[6], { day: 'numeric', month: 'short' })}`;
   return `<div class="head"><div><h1>${weekOff === 0 ? 'This week' : weekOff === -1 ? 'Last week' : range}</h1>${weekOff > -2 ? `<span class="soft">${range}</span>` : ''}</div>
@@ -118,8 +118,11 @@ function labelRows(m) {
 
 function drawSetup() {
   const last = Number(localStorage.getItem(BACKUP_KEY));
-  const row = c => `<li><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.hidden ? 'Hidden' : c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button></li>`;
-  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats">${state.categories.map(row).join('')}</ul>
+  const row = c => `<li><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button></li>`;
+  const archived = state.categories.filter(c => c.archived);
+  const archivedRow = c => `<li class="split"><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span></button><button class="restore" data-act="archive" data-id="${esc(c.id)}" aria-label="Restore ${esc(c.name)}">Restore</button></li>`;
+  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats">${state.categories.filter(c => !c.archived).map(row).join('')}</ul>
+    ${archived.length ? `<details id="archived" ${archiveOpen ? 'open' : ''}><summary>Archived <span class="soft">${archived.length}</span></summary><ul class="cats">${archived.map(archivedRow).join('')}</ul></details>` : ''}
     <div class="btns"><button class="btn" data-act="new-cat">Add category</button></div>
     <h2>Labels</h2>${state.labels.length ? `<ul class="cats">${state.labels.map(l => {
       const n = state.entries.filter(e => e.labels.includes(l)).length;
@@ -185,7 +188,7 @@ function labelSheet(name) {
 
 function entrySheet(entry, isNew) {
   const live = entry.end === null;
-  const options = state.categories.filter(c => !c.hidden || c.id === entry.categoryId)
+  const options = state.categories.filter(c => !c.archived || c.id === entry.categoryId)
     .map(c => `<option value="${esc(c.id)}" ${c.id === entry.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   let confirmed = '';
   openSheet(`<h2>${isNew ? 'Add entry' : live ? 'Edit running entry' : 'Edit entry'}</h2>
@@ -223,14 +226,14 @@ function entrySheet(entry, isNew) {
 function catSheet(c) {
   const isNew = !c;
   const used = new Set(state.categories.map(x => x.color));
-  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], goalHours: null, hidden: false };
+  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], goalHours: null, archived: false };
   openSheet(`<h2>${isNew ? 'Add category' : 'Edit category'}</h2>
     <label>Name<input name="name" maxlength="30" value="${esc(c.name)}"></label>
     <fieldset class="mixer"><legend>Colour</legend><div class="preview paint" aria-hidden="true"></div>
       ${['Red', 'Green', 'Blue'].map((n, i) => `<div class="channel"><span>${n}</span><input type="range" min="0" max="255" value="${L.toRgb(c.color)[i]}" aria-label="${n} slider"><input class="num" inputmode="numeric" maxlength="3" value="${L.toRgb(c.color)[i]}" aria-label="${n} value, 0 to 255"></div>`).join('')}</fieldset>
     <label>Weekly goal in hours (optional)<input name="goal" inputmode="decimal" value="${c.goalHours ?? ''}"></label>
     <p class="msg bad" role="alert"></p>
-    <div class="btns"><button class="btn main">Save category</button>${cancel}${isNew ? '' : `<button type="button" class="btn" data-act="hide" data-id="${esc(c.id)}">${c.hidden ? 'Show category' : 'Hide category'}</button>`}</div>`,
+    <div class="btns"><button class="btn main">Save category</button>${cancel}${isNew ? '' : `<button type="button" class="btn" data-act="archive" data-id="${esc(c.id)}">${c.archived ? 'Restore category' : 'Archive category'}</button>`}</div>`,
   f => {
     const name = f.name.value.trim(), raw = f.goal.value.trim().replace(',', '.'), goal = raw ? Number(raw) : null;
     const msg = f.querySelector('.msg');
@@ -323,13 +326,13 @@ const acts = {
   'open-day': d => { dayOff = Math.round((+d.day - L.dayStart(Date.now())) / (24 * L.HOUR)); go('day'); },
   cat: d => catSheet(L.cat(state, d.id)),
   'new-cat': () => catSheet(null),
-  hide: d => {
+  archive: d => {
     const c = L.cat(state, d.id);
-    if (!c.hidden && state.categories.filter(x => !x.hidden).length === 1) {
-      sheet.querySelector('.msg').textContent = 'Keep at least one category showing.'; return;
+    if (!c.archived && state.categories.filter(x => !x.archived).length === 1) {
+      sheet.querySelector('.msg').textContent = 'Keep at least one category that isn’t archived.'; return;
     }
     sheet.close();
-    change(() => { c.hidden = !c.hidden; }, c.hidden ? 'Category shown' : 'Category hidden. Its past entries are kept');
+    change(() => { c.archived = !c.archived; }, c.archived ? `${c.name} restored` : `${c.name} archived. Its entries are kept`);
   },
   'toggle-label': d => {
     const r = L.running(state), row = $('.quick'), x = row ? row.scrollLeft : 0;
@@ -357,7 +360,7 @@ const acts = {
   csv: () => share(`hours-${stamp()}.csv`, L.csv(state), 'text/csv'),
   restore: () => $('#restore-file').click(),
 };
-const firstCat = () => state.categories.find(c => !c.hidden).id;
+const firstCat = () => state.categories.find(c => !c.archived).id;
 function go(t) { tab = t; draw(); view.scrollTop = 0; }
 
 document.addEventListener('click', ev => {
@@ -370,6 +373,9 @@ document.addEventListener('click', ev => {
   }
   acts[b.dataset.act](b.dataset);
 });
+
+// Remembers whether the archived list is open when the screen redraws. (toggle doesn't bubble.)
+view.addEventListener('toggle', ev => { if (ev.target.id === 'archived') archiveOpen = ev.target.open; }, true);
 
 // The clock is worked out from the saved start time, so closing the app never loses time.
 setInterval(() => {
