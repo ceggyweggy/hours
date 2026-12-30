@@ -21,9 +21,15 @@ npx wrangler deploy
 npx wrangler secret put PASSCODE
 ```
 
-`deploy` prints the server's address, ending in `workers.dev`. `secret put` asks you to choose a passcode: make it long, and don't save it in this folder. Then open Hours from its icon, go to **Setup**, then **Alerts**, and tap **Connect your server**.
+`deploy` prints the server's address, ending in `workers.dev`. `secret put` asks you to choose a passcode: make it long, and don't save it in this folder. Then open Hours from its icon, go to **Setup**, then **Alerts**, and tap **Connect alerts**, then **I run my own server**.
 
-The server stores the running timer's category name, start time and limit, your review time and time zone, and the address Apple uses to reach your phone. Entries, totals, labels and notes stay on the phone. If your site moves, change `APP_ORIGIN` and `APP_URL` in `server/wrangler.jsonc` and deploy again.
+### Share alerts
+
+In **Setup**, under **Sharing**, tap **Invite someone** and send them the link. Each person's alerts are kept apart, and you can replace a link or remove someone at any time. Never give anyone your passcode: it would connect them as you.
+
+### What the server stores
+
+For each person, the server stores the running timer's category name, start time and limit, your review time and time zone, and the address Apple uses to reach your phone. Entries, totals, labels and notes stay on the phone. If your site moves, change `APP_ORIGIN` and `APP_URL` in `server/wrangler.jsonc` and deploy again.
 
 ## Update it
 

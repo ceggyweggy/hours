@@ -39,7 +39,7 @@ async function sign(endpoint, keys, contact) {
   return `${text}.${b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(text)))}`;
 }
 
-// Returns the push service's status code. 201 means accepted.
+// Returns the push service's status code (201 means accepted) and its reason if it refused.
 export async function sendPush(sub, message, { keys, contact, topic, ttl }) {
   const res = await fetch(sub.endpoint, {
     method: 'POST',
@@ -49,6 +49,8 @@ export async function sendPush(sub, message, { keys, contact, topic, ttl }) {
     },
     body: await encrypt(JSON.stringify(message), sub),
   });
-  if (!res.ok) console.error('Push refused', res.status, (await res.text()).slice(0, 200));
-  return res.status;
+  if (res.ok) return { status: res.status };
+  const reason = (await res.text()).slice(0, 200);
+  console.error('Push refused', res.status, topic, reason);
+  return { status: res.status, reason };
 }

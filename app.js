@@ -413,7 +413,7 @@ const acts = {
   restore: () => $('#restore-file').click(),
 };
 const firstCat = () => state.categories.find(c => !c.archived).id;
-function go(t) { tab = t; draw(); view.scrollTop = 0; }
+function go(t) { tab = t; draw(); view.scrollTop = 0; if (t === 'setup') loadPeople(); }
 
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act], [data-tab]');
@@ -423,7 +423,7 @@ document.addEventListener('click', ev => {
     if (b.dataset.tab === 'week') weekOff = 0;
     return go(b.dataset.tab);
   }
-  acts[b.dataset.act](b.dataset);
+  acts[b.dataset.act](b.dataset, b);
 });
 
 // ---------- reordering ----------

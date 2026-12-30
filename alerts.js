@@ -2,10 +2,11 @@
 // and shows the weekly review. Loaded before app.js, which it relies on once things are running.
 //
 // Kept on this phone, outside backups because it holds the passcode:
-// { url, passcode, key, on, review: { on, day, time } }
+// { url, passcode, key, on, owner, review: { on, day, time } }
+// passcode is the owner's passcode, or the code from an invite link.
 const ALERTS_KEY = 'hours.alerts', CHECKED_KEY = 'hours.checked', AGAIN_AFTER = 2 * Logic.HOUR;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-let alerts = readAlerts(), alertsProblem = '', reviewAt = null;
+let alerts = readAlerts(), alertsProblem = '', reviewAt = null, people = null;
 
 function readAlerts() {
   let saved = {};
@@ -25,10 +26,12 @@ async function server(path, body, to = alerts) {
   return data;
 }
 function explain(e) {
+  if (e.message === 'invite') return 'This invite no longer works. Ask the person who invited you for a new link.';
   if (e.status === 401) return 'The passcode doesn’t match the one on your server.';
+  if (e.message === 'full') return 'You’ve reached 100 people. Remove someone first.';
   if (e.status === 503) return 'Your server has no passcode yet. Set one with wrangler secret put PASSCODE.';
-  if (e.status) return `Your server gave an error (${e.message}).`;
-  return navigator.onLine ? 'Couldn’t reach your server. Check its address.' : 'You’re offline. Alerts will update when you’re back online.';
+  if (e.status) return `The server gave an error (${e.message}).`;
+  return navigator.onLine ? 'Couldn’t reach the alert server. Try again in a few minutes.' : 'You’re offline. Alerts will update when you’re back online.';
 }
 
 function snapshot() {
@@ -56,13 +59,14 @@ async function syncAlerts(force = false) {
         alerts.on = false; saveAlerts(); alertsProblem = 'Alerts were turned off on this phone. Turn them on again to keep getting them.';
         break;
       }
-      const { key } = await server('/sync', { subscription, ...now });
+      const { key, owner, problem } = await server('/sync', { subscription, ...now });
+      if (alerts.owner !== !!owner) { alerts.owner = !!owner; saveAlerts(); if (owner) loadPeople(); }
       if (key !== alerts.key) { // the server was set up again, so this phone has to sign up again too
         await subscription.unsubscribe();
-        alerts.on = false; alerts.key = key; saveAlerts(); alertsProblem = 'Your server was reset. Turn alerts on again.';
+        alerts.on = false; alerts.key = key; saveAlerts(); alertsProblem = 'The alert server was reset. Turn alerts on again.';
         break;
       }
-      sentLast = text; alertsProblem = '';
+      sentLast = text; alertsProblem = problem ? `The last alert couldn’t be delivered (${problem}).` : '';
     }
   } catch (e) { alertsProblem = explain(e); }
   sending = false;
@@ -75,35 +79,122 @@ function alertsSection() {
   if (!('PushManager' in window) || !('Notification' in window))
     return `${head}<p class="soft">Alerts work in the Home Screen app on iOS 16.4 or later.</p>`;
   if (!alerts.key) return `${head}<p>Get an alert when a timer runs long, and when it’s time to review your week.</p>${problem}
-    <div class="btns"><button class="btn" data-act="alerts-connect">Connect your server</button></div>`;
-  if (!alerts.on) return `${head}<p>Your server is connected.</p>${problem}
-    <div class="btns"><button class="btn main" data-act="alerts-on">Turn on alerts</button><button class="btn" data-act="alerts-connect">Change server</button></div>`;
+    <div class="btns"><button class="btn" data-act="alerts-connect">Connect alerts</button></div>`;
+  if (!alerts.on) return `${head}<p>You’re connected. Turn on alerts to start getting them.</p>${problem}
+    <div class="btns"><button class="btn main" data-act="alerts-on">Turn on alerts</button><button class="btn" data-act="alerts-connect">Change connection</button></div>${sharingSection()}`;
   return `${head}<p>You’ll get an alert when a timer passes its category’s limit, and one more 2 hours later. Tap a category to change its limit.</p>${problem}
     <label class="switch"><input type="checkbox" data-review="on" ${alerts.review.on ? 'checked' : ''}><span>Weekly review alert</span></label>
     ${alerts.review.on ? `<div class="pair"><label>Day<select data-review="day">${DAYS.map((d, i) => `<option value="${i}" ${i === alerts.review.day ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
       <label>Time<input type="time" data-review="time" value="${esc(alerts.review.time)}"></label></div>` : ''}
-    <div class="btns"><button class="btn" data-act="alerts-test">Send test alert</button><button class="btn danger" data-act="alerts-off">Turn off alerts</button></div>`;
+    <div class="btns"><button class="btn" data-act="alerts-test">Send test alert</button><button class="btn danger" data-act="alerts-off">Turn off alerts</button></div>${sharingSection()}`;
 }
 
-function connectSheet() {
-  openSheet(`<h2>Connect your server</h2>
-    <label>Server address<input name="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="hours-alerts.you.workers.dev" value="${esc(alerts.url)}"></label>
-    <label>Passcode<input name="pass" type="password" autocomplete="off" value="${esc(alerts.passcode)}"></label>
+// ---------- sharing (owner only) ----------
+const inviteLink = (url, code) => `${location.origin}${location.pathname}#invite=${encodeURIComponent(url)}&code=${code}`;
+// Finds an invite in a link, or in a whole message that has one in it.
+function readInvite(text) {
+  const [, part] = String(text).match(/#(invite=\S+)/) || [], q = new URLSearchParams(part), code = q.get('code');
+  if (!/^[\w-]{12}\.[\w-]{32}/.test(code || '')) return null;
+  try {
+    const url = new URL(q.get('invite'));
+    if (url.protocol !== 'https:' && url.hostname !== '127.0.0.1') return null;
+    return { url: url.origin, passcode: code.slice(0, 45) };
+  } catch { return null; }
+}
+function sharingSection() {
+  if (!alerts.owner) return '';
+  const status = { true: 'Alerts on', false: 'Alerts off', null: 'Not set up yet' };
+  return `<h2>Sharing</h2><p>Invite people to get alerts through your server. Each person has their own link, and you only see their name and whether alerts are on.</p>
+    ${people?.length ? `<ul class="cats">${people.map(p => `<li><button data-act="person" data-id="${esc(p.id)}"><span class="name">${esc(p.name)}</span><span class="soft small">${status[p.on]}</span></button></li>`).join('')}</ul>` : ''}
+    <div class="btns"><button class="btn" data-act="invite">Invite someone</button></div>`;
+}
+async function loadPeople() {
+  if (!alerts.owner) return;
+  try {
+    const next = (await server('/people')).people, changed = JSON.stringify(next) !== JSON.stringify(people);
+    people = next;
+    if (changed && tab === 'setup' && !sheet.open) draw();
+  } catch { /* the list shows next time */ }
+}
+// Runs a server request from a sheet, showing any problem there.
+async function fromSheet(button, run) {
+  const msg = sheet.querySelector('.msg');
+  button.disabled = true; msg.textContent = '';
+  try { await run(); } catch (e) { msg.textContent = explain(e); button.disabled = false; }
+}
+function inviteSheet() {
+  openSheet(`<h2>Invite someone</h2><label>Their name<input name="name" maxlength="30" autocapitalize="words" autocomplete="off"></label><p class="msg bad" role="alert"></p>
+    <div class="btns"><button class="btn main">Create link</button>${cancel}</div>`,
+  f => {
+    const name = f.name.value.trim();
+    if (!name) return f.querySelector('.msg').textContent = 'Enter a name, so you can tell people apart.';
+    return fromSheet(f.querySelector('.main'), async () => { const { code } = await server('/people', { name }); linkSheet(name, code); });
+  });
+}
+function linkSheet(name, code) {
+  sheet.close();
+  loadPeople();
+  openSheet(`<h2>Link for ${esc(name)}</h2><p>Send this only to ${esc(name)}. It works for one person, and you won’t be able to see it again.</p>
+    <label>Invite link<input name="link" readonly value="${esc(inviteLink(alerts.url, code))}"></label><p class="msg" role="status"></p>
+    <div class="btns">${navigator.share ? '<button type="button" class="btn main" data-act="invite-share">Share link</button>' : ''}<button type="button" class="btn" data-act="invite-copy">Copy link</button><button class="btn">Done</button></div>`,
+  () => { sheet.close(); draw(); });
+}
+function personSheet(p) {
+  openSheet(`<h2>${esc(p.name)}</h2><p>A new link replaces the old one, which stops working. ${esc(p.name)} would need to connect again.</p><p class="msg bad" role="alert"></p>
+    <div class="btns"><button class="btn">Make a new link</button><button type="button" class="btn danger" data-act="person-remove" data-id="${esc(p.id)}">Remove ${esc(p.name)}</button>${cancel}</div>`,
+  f => fromSheet(f.querySelector('.btn'), async () => { const { code } = await server('/people/renew', { id: p.id }); linkSheet(p.name, code); }));
+}
+async function copyLink(text) {
+  const msg = sheet.querySelector('.msg');
+  try { await navigator.clipboard.writeText(text); msg.className = 'msg'; msg.textContent = 'Copied'; }
+  catch { const box = sheet.querySelector('[name=link]'); box.focus(); box.select(); msg.textContent = 'Press and hold the link to copy it.'; }
+}
+
+// Someone opened an invite link. On iPhone that opens Safari, which can't get alerts and doesn't share
+// its data with the Home Screen app, so the link has to be carried over by hand.
+function openInvite() {
+  const text = location.href, invite = readInvite(text);
+  if (!invite) return;
+  if (/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone) {
+    openSheet(`<h2>You’re invited to Hours</h2><p>Hours tracks where your time goes. To get alerts, set it up in this order:</p>
+      <ol class="steps"><li>Copy your invite.</li><li>Tap Share in Safari, then Add to Home Screen.</li><li>Open Hours from its new icon.</li><li>Go to Setup, tap Connect alerts, and paste your invite.</li></ol>
+      <label>Your invite<input name="link" readonly value="${esc(text)}"></label><p class="msg" role="status"></p>
+      <div class="btns"><button type="button" class="btn main" data-act="invite-copy">Copy invite</button><button class="btn">Close</button></div>`,
+    () => sheet.close());
+  } else {
+    history.replaceState(null, '', location.pathname);
+    connectSheet(text);
+  }
+}
+
+function connectSheet(link = '') {
+  const own = alerts.url && !/^[\w-]{12}\.[\w-]{32}$/.test(alerts.passcode) && !link;
+  openSheet(`<h2>Connect alerts</h2>
+    <label>Invite link<input name="link" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="Paste your invite" value="${esc(link)}"></label>
+    <p class="soft small">To send alerts, Hours shares your running category, its start time and limit, your review time and time zone, and your phone’s alert address with the server of the person who invited you. Your entries, totals, labels and notes stay on this phone.</p>
+    <details class="others" ${own ? 'open' : ''}><summary>I run my own server</summary>
+      <label>Server address<input name="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="hours-alerts.you.workers.dev" value="${esc(own ? alerts.url : '')}"></label>
+      <label>Passcode<input name="pass" type="password" autocomplete="off" value="${esc(own ? alerts.passcode : '')}"></label></details>
     <p class="msg bad" role="alert"></p>
     <div class="btns"><button class="btn main">Connect</button>${cancel}</div>`,
-  async f => {
-    const msg = f.querySelector('.msg'), button = f.querySelector('.main');
-    let url;
-    try { const raw = f.url.value.trim(); url = new URL(/^https?:\/\//.test(raw) ? raw : 'https://' + raw).origin; } catch { return msg.textContent = 'Enter the address Cloudflare gave you, ending in workers.dev.'; }
-    if (!f.pass.value) return msg.textContent = 'Enter the passcode you chose for the server.';
-    const next = { url, passcode: f.pass.value };
-    button.disabled = true; msg.textContent = '';
-    try {
-      const { key } = await server('/key', null, next);
-      if (alerts.on && (key !== alerts.key || url !== alerts.url)) alerts.on = false;
-      Object.assign(alerts, next, { key });
-      saveAlerts(); alertsProblem = ''; sheet.close(); draw(); say('Server connected');
-    } catch (e) { msg.textContent = explain(e); button.disabled = false; }
+  f => {
+    const msg = f.querySelector('.msg'), raw = f.url.value.trim();
+    let next;
+    if (f.link.value.trim()) {
+      next = readInvite(f.link.value);
+      if (!next) return msg.textContent = 'That isn’t a complete invite link. Copy the whole link and paste it again.';
+    } else {
+      if (!raw) return msg.textContent = 'Paste your invite link.';
+      try { next = { url: new URL(/^https?:\/\//.test(raw) ? raw : 'https://' + raw).origin, passcode: f.pass.value }; } catch { return msg.textContent = 'Enter the address Cloudflare gave you, ending in workers.dev.'; }
+      if (!next.passcode) return msg.textContent = 'Enter the passcode you chose for the server.';
+    }
+    return fromSheet(f.querySelector('.main'), async () => {
+      const { key, owner } = await server('/key', null, next);
+      if (key !== alerts.key || next.url !== alerts.url) alerts.on = false; // signed up somewhere else
+      Object.assign(alerts, next, { key, owner: !!owner });
+      saveAlerts(); alertsProblem = ''; people = null; sheet.close(); go('setup'); say('Connected');
+      document.querySelector('[data-act="alerts-on"]')?.scrollIntoView({ block: 'center' });
+    });
   });
 }
 
@@ -225,6 +316,7 @@ function openFrom(alert, at) {
 function startAlerts() {
   const q = new URLSearchParams(location.search);
   if (q.has('alert')) { history.replaceState(null, '', location.pathname); openFrom(q.get('alert'), Number(q.get('at'))); }
+  if (location.hash.includes('invite=')) openInvite();
   checkTimer();
   syncAlerts(true);
   navigator.serviceWorker?.addEventListener('message', ev => openFrom(ev.data.alert, ev.data.at));
@@ -232,8 +324,13 @@ function startAlerts() {
 }
 
 const alertActs = {
-  'alerts-connect': connectSheet, 'alerts-on': turnOn, 'alerts-off': turnOff, 'alerts-test': testAlert,
+  'alerts-connect': () => connectSheet(), 'alerts-on': turnOn, 'alerts-off': turnOff, 'alerts-test': testAlert,
   'long-stop': d => { sheet.close(); if (L.running(state)?.id === d.id) change(() => stopText(L.stop(state, Date.now()))); },
   'long-earlier': d => { const r = L.running(state); sheet.close(); if (r?.id === d.id) endedEarlier(r); },
+  invite: inviteSheet,
+  person: d => { const p = people?.find(x => x.id === d.id); if (p) personSheet(p); },
+  'person-remove': (d, button) => fromSheet(button, async () => { await server('/people/remove', { id: d.id }); sheet.close(); people = people.filter(p => p.id !== d.id); draw(); say('Removed. Their alerts have stopped'); }),
+  'invite-copy': () => copyLink(sheet.querySelector('[name=link]').value),
+  'invite-share': () => navigator.share({ text: 'Here’s your invite to Hours, a time tracker. Open it in Safari on your iPhone:', url: sheet.querySelector('[name=link]').value }).catch(() => {}),
   review: () => { reviewAt = L.weekStart(Date.now(), weekOff); go('review'); },
 };

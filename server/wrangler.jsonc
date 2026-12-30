@@ -6,6 +6,9 @@
   "observability": { "enabled": true },
   // Only this website may use the server from a browser.
   "vars": { "APP_ORIGIN": "https://ceggyweggy.github.io", "APP_URL": "https://ceggyweggy.github.io/hours/" },
-  "durable_objects": { "bindings": [{ "name": "ALERTS", "class_name": "Alerts" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Alerts"] }]
+  "durable_objects": { "bindings": [{ "name": "ALERTS", "class_name": "Alerts" }, { "name": "PEOPLE", "class_name": "People" }] },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Alerts"] },
+    { "tag": "v2", "new_sqlite_classes": ["People"] }
+  ]
 }
