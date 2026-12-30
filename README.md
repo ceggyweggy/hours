@@ -27,8 +27,9 @@ Don't delete the Home Screen icon to force an update: that deletes your entries.
 
 ## Data format
 
-- **Category:** `{ id, name, color, parentId, goalHours, hidden }`. A subcategory has its parent's id in `parentId`, and its time counts towards the parent.
-- **Entry:** `{ id, categoryId, start, end, note, tz }`. Times are epoch milliseconds. `end` is `null` while the entry is running.
+- **Category:** `{ id, name, color, goalHours, hidden }`.
+- **Label:** a name. Labels work across categories, and an entry can have several.
+- **Entry:** `{ id, categoryId, labels, start, end, note, tz }`. Times are epoch milliseconds. `end` is `null` while the entry is running.
 
 ## Things to know
 

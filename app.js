@@ -56,18 +56,26 @@ function draw() {
 
 function drawNow(now) {
   const from = L.dayStart(now), to = L.dayStart(now, 1), sums = L.totals(state, from, to, now), r = L.running(state);
-  const active = r && L.root(state, r.categoryId).id;
+  const active = r && r.categoryId;
   const installHint = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
     ? '<p class="hint">Add Hours to your Home Screen before you start: tap Share, then Add to Home Screen. The Home Screen app keeps its own data, so anything logged here won’t carry over.</p>' : '';
-  const cats = state.categories.filter(c => !c.parentId && (!c.hidden || c.id === active));
+  const cats = state.categories.filter(c => !c.hidden || c.id === active);
   return `<div class="today"><div class="top"><h1>${date(now, { weekday: 'long' })}</h1><span class="soft">${date(now, { day: 'numeric', month: 'long' })}</span></div>
     <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}
     <div class="fields">${cats.map(c => c.id === active
       ? `<div class="field on" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
           <span class="name">${esc(c.name)}</span><span><span class="clock num" id="clock">${clock(now - r.start)}</span><br>Since ${time(r.start)}. Tap to stop.</span></button>
-          <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button></div>`
+          <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button>${quickLabels(r)}</div>`
       : `<div class="field" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
           <span class="name">${esc(c.name)}</span><span class="num">${sums[c.id] ? dur(sums[c.id]) + ' today' : ''}</span></button></div>`).join('')}</div>`;
+}
+
+// Under the running timer: labels already used with this category, plus any never used yet.
+function quickLabels(r) {
+  const names = L.rankLabels(state, r.categoryId, r.id).filter(l => l.here || !l.all).slice(0, 8).map(l => l.name);
+  for (const l of r.labels) if (!names.includes(l)) names.push(l);
+  return `<div class="quick" role="group" aria-label="Labels"><button class="tag add" data-act="label-running">Add label</button>${names.map(l =>
+    `<button class="tag" data-act="toggle-label" data-label="${esc(l)}" aria-pressed="${r.labels.includes(l)}">${esc(l)}</button>`).join('')}</div>`;
 }
 
 function drawDay(now) {
@@ -84,14 +92,14 @@ function drawDay(now) {
       const h = Math.round(Math.min(150, Math.max(56, (x.to - x.from) / L.HOUR * 26)));
       if (x.gap) return `<li class="gap"><button style="min-height:${Math.min(h, 72)}px" data-act="fill" data-from="${x.from}" data-to="${x.to}"><span class="bar"></span><span class="body"><span>Nothing logged. Tap to fill in.</span><span class="num">${dur(x.to - x.from)}</span></span></button></li>`;
       const e = x.entry, c = L.cat(state, e.categoryId);
-      return `<li><button style="min-height:${h}px" data-act="edit" data-id="${esc(e.id)}"><span class="bar" style="background:${c.color}"></span><span class="body"><span><strong>${esc(c.name)}</strong><span class="soft small num">${time(e.start)} to ${e.end ? time(e.end) : 'now'}</span>${e.note ? `<br><span class="small note">${esc(e.note)}</span>` : ''}</span><span class="num">${dur(x.to - x.from)}</span></span></button></li>`;
+      return `<li><button style="min-height:${h}px" data-act="edit" data-id="${esc(e.id)}"><span class="bar" style="background:${c.color}"></span><span class="body"><span><strong>${esc(c.name)}</strong><span class="soft small num">${time(e.start)} to ${e.end ? time(e.end) : 'now'}</span>${e.labels.length ? `<span class="tags">${e.labels.map(l => `<span>${esc(l)}</span>`).join('')}</span>` : ''}${e.note ? `<span class="small note">${esc(e.note)}</span>` : ''}</span><span class="num">${dur(x.to - x.from)}</span></span></button></li>`;
     }).join('')}</ol>
     <button class="btn" data-act="add">Add entry</button>`;
 }
 
 function drawWeek(now) {
-  const from = L.weekStart(now, weekOff), to = L.weekStart(now, weekOff + 1), sums = L.totals(state, from, to, now);
-  const cats = state.categories.filter(c => !c.parentId && (!c.hidden || sums[c.id]));
+  const from = L.weekStart(now, weekOff), to = L.weekStart(now, weekOff + 1), sums = L.totals(state, from, to, now), byLabel = L.labelTotals(state, from, to, now);
+  const cats = state.categories.filter(c => !c.hidden || sums[c.id]);
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => L.dayStart(from, i));
   const range = `${date(from, { day: 'numeric', month: 'short' })} to ${date(days[6], { day: 'numeric', month: 'short' })}`;
   return `<div class="head"><div><h1>${weekOff === 0 ? 'This week' : weekOff === -1 ? 'Last week' : range}</h1>${weekOff > -2 ? `<span class="soft">${range}</span>` : ''}</div>
@@ -99,16 +107,26 @@ function drawWeek(now) {
     <div class="weekband">${days.map(d => `<button data-act="open-day" data-day="${d}" ${d > now ? 'disabled' : ''} aria-label="Open ${date(d, { weekday: 'long' })}">${date(d, { weekday: 'short' })}</button>${band(d, L.dayStart(d, 1), now)}`).join('')}<span></span>${ticks}</div>
     <h2>Totals</h2><ul class="totals">${cats.map(c => {
       const t = sums[c.id] || 0, g = c.goalHours, share = g ? t / (g * L.HOUR) : t / (to - from);
-      return `<li><div class="row"><strong>${esc(c.name)}</strong><span class="num">${dur(t)}${g ? ` of ${g}h` : ''}</span></div><div class="meter" aria-hidden="true"><i style="width:${Math.min(100, share * 100)}%;background:${c.color}"></i></div></li>`;
+      return `<li><div class="row"><strong>${esc(c.name)}</strong><span class="num">${dur(t)}${g ? ` of ${g}h` : ''}</span></div><div class="meter" aria-hidden="true"><i style="width:${Math.min(100, share * 100)}%;background:${c.color}"></i></div>${labelRows(byLabel[c.id])}</li>`;
     }).join('')}</ul>
-    <p class="soft small">${cats.some(c => c.goalHours) ? 'Bars show progress towards your goal, or share of the whole week where there’s no goal.' : 'Bars show share of the whole week. Set weekly goals in Setup.'}</p>`;
+    <p class="soft small">${cats.some(c => c.goalHours) ? 'Bars show progress towards your goal, or share of the whole week where there’s no goal.' : 'Bars show share of the whole week. Set weekly goals in Setup.'}${state.entries.some(e => e.labels.length > 1) ? ' An entry with two labels counts under both, so labels can add up to more than the category.' : ''}</p>`;
+}
+function labelRows(m) {
+  if (!m || (m.size === 1 && m.has(null))) return '';
+  const rows = [...m].sort((a, b) => (a[0] === null) - (b[0] === null) || b[1] - a[1]);
+  return `<ul class="by-label">${rows.map(([l, t]) => `<li><span>${l === null ? 'No label' : esc(l)}</span><span class="num">${dur(t)}</span></li>`).join('')}</ul>`;
 }
 
 function drawSetup() {
   const last = Number(localStorage.getItem(BACKUP_KEY));
   const row = c => `<li><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.hidden ? 'Hidden' : c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button></li>`;
-  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats">${state.categories.filter(c => !c.parentId).map(row).join('')}</ul>
+  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats">${state.categories.map(row).join('')}</ul>
     <div class="btns"><button class="btn" data-act="new-cat">Add category</button></div>
+    <h2>Labels</h2>${state.labels.length ? `<ul class="cats">${state.labels.map(l => {
+      const n = state.entries.filter(e => e.labels.includes(l)).length;
+      return `<li><button data-act="label" data-label="${esc(l)}"><span class="name">${esc(l)}</span><span class="soft small">${n === 1 ? '1 entry' : `${n} entries`}</span></button></li>`;
+    }).join('')}</ul>` : '<p class="soft">Use labels to say what an entry was for, like a course or a type of work. They work across categories.</p>'}
+    <div class="btns"><button class="btn" data-act="new-label">Add label</button></div>
     <h2>Backup</h2><p>Your data is only on this phone. Save a backup to Files or iCloud now and then.</p>
     <p class="soft small">${last ? `Last backup ${date(last, { day: 'numeric', month: 'long', year: 'numeric' })}` : 'No backup yet'}</p>
     <div class="btns"><button class="btn main" data-act="backup">Save backup</button><button class="btn" data-act="restore">Restore backup</button><button class="btn" data-act="csv">Export spreadsheet</button></div>`;
@@ -124,15 +142,58 @@ function openSheet(html, onSubmit, onReady) {
 }
 const cancel = '<button type="button" class="btn" data-act="close">Cancel</button>';
 
+// A set of labels to tick, with a box for adding new ones.
+const tick = (l, on) => `<label class="tick"><input type="checkbox" name="label" value="${esc(l)}" ${on ? 'checked' : ''}><span class="tag">${esc(l)}</span></label>`;
+function labelPicker(entry) {
+  return `<fieldset class="picker"><legend>Labels</legend><div class="ticks-row">${L.rankLabels(state, entry.categoryId, entry.id).map(l => tick(l.name, entry.labels.includes(l.name))).join('')}</div>
+    <div class="new-label"><input name="newLabel" maxlength="30" placeholder="New label" aria-label="New label" autocapitalize="words" enterkeyhint="done"><button type="button" class="btn" data-act="pick-new">Add</button></div></fieldset>`;
+}
+function wirePicker(form) {
+  form.newLabel.onkeydown = ev => { if (ev.key === 'Enter' && form.newLabel.value.trim()) { ev.preventDefault(); acts['pick-new'](); } };
+}
+// Includes text still sitting in the box, so a label isn't lost if Add wasn't tapped.
+const picked = f => [...f.querySelectorAll('[name=label]:checked')].map(x => x.value).concat(f.newLabel.value.trim() ? [f.newLabel.value] : []);
+const storeLabels = list => [...new Set(list.map(l => L.addLabel(state, l)))];
+
+function runningLabelSheet(r) {
+  openSheet(`<h2>Labels for ${esc(L.cat(state, r.categoryId).name)}</h2>${labelPicker(r).replace('<legend>', '<legend hidden>')}
+    <div class="btns"><button class="btn main">Save labels</button>${cancel}</div>`,
+  f => {
+    const list = picked(f);
+    sheet.close();
+    change(() => { const e = state.entries.find(x => x.id === r.id); if (e) e.labels = storeLabels(list); }, 'Labels saved');
+  }, wirePicker);
+}
+
+function labelSheet(name) {
+  openSheet(`<h2>${name ? 'Edit label' : 'Add label'}</h2><label>Name<input name="name" maxlength="30" autocapitalize="words" value="${esc(name || '')}"></label>
+    <p class="msg" role="alert"></p>
+    <div class="btns"><button class="btn main">Save label</button>${cancel}${name ? `<button type="button" class="btn danger" data-act="delete-label" data-label="${esc(name)}">Delete label</button>` : ''}</div>`,
+  f => {
+    const next = f.name.value.trim(), msg = f.querySelector('.msg'), main = f.querySelector('.main');
+    if (!next) { msg.className = 'msg bad'; msg.textContent = 'Give the label a name.'; return; }
+    const twin = state.labels.find(l => l !== name && l.toLowerCase() === next.toLowerCase());
+    if (twin && !name) { msg.className = 'msg bad'; msg.textContent = `You already have a label called ${twin}.`; return; }
+    if (twin && main.dataset.twin !== twin) {
+      main.dataset.twin = twin; main.textContent = 'Merge labels'; msg.className = 'msg';
+      msg.textContent = `You already have ${twin}. Merging moves every ${name} entry to it.`;
+      return;
+    }
+    sheet.close();
+    change(() => { if (name) L.renameLabel(state, name, next); else L.addLabel(state, next); }, twin ? 'Labels merged' : 'Label saved');
+  });
+}
+
 function entrySheet(entry, isNew) {
   const live = entry.end === null;
   const options = state.categories.filter(c => !c.hidden || c.id === entry.categoryId)
-    .map(c => `<option value="${esc(c.id)}" ${c.id === entry.categoryId ? 'selected' : ''}>${esc(c.parentId ? `${L.root(state, c.id).name}: ${c.name}` : c.name)}</option>`).join('');
+    .map(c => `<option value="${esc(c.id)}" ${c.id === entry.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   let confirmed = '';
   openSheet(`<h2>${isNew ? 'Add entry' : live ? 'Edit running entry' : 'Edit entry'}</h2>
     <label>Category<select name="cat">${options}</select></label>
     <label>Start<input type="datetime-local" name="start" value="${local(entry.start)}"></label>
     ${live ? '' : `<label>End<input type="datetime-local" name="end" value="${local(entry.end)}"></label>`}
+    ${labelPicker(entry)}
     <label>Note<input name="note" maxlength="200" value="${esc(entry.note)}"></label>
     <p class="msg" role="alert"></p>
     <div class="btns"><button class="btn main">Save entry</button>${cancel}${isNew ? '' : `<button type="button" class="btn danger" data-act="delete" data-id="${esc(entry.id)}">Delete entry</button>`}</div>`,
@@ -154,15 +215,16 @@ function entrySheet(entry, isNew) {
       f.querySelector('.main').textContent = 'Save and trim';
       return;
     }
+    const list = picked(f);
     sheet.close();
-    change(() => L.put(state, next, now), 'Entry saved');
-  });
+    change(() => { next.labels = storeLabels(list); L.put(state, next, now); }, 'Entry saved');
+  }, wirePicker);
 }
 
 function catSheet(c) {
   const isNew = !c;
   const used = new Set(state.categories.map(x => x.color));
-  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], parentId: null, goalHours: null, hidden: false };
+  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], goalHours: null, hidden: false };
   openSheet(`<h2>${isNew ? 'Add category' : 'Edit category'}</h2>
     <label>Name<input name="name" maxlength="30" value="${esc(c.name)}"></label>
     <fieldset><legend>Colour</legend><div class="swatches">${L.COLORS.map((x, i) => `<label><input type="radio" name="color" value="${x}" aria-label="Colour ${i + 1}" ${x === c.color ? 'checked' : ''}><span style="background:${x}"></span></label>`).join('')}</div></fieldset>
@@ -234,12 +296,31 @@ const acts = {
   'new-cat': () => catSheet(null),
   hide: d => {
     const c = L.cat(state, d.id);
-    if (!c.hidden && state.categories.filter(x => !x.hidden && !x.parentId).length === 1) {
+    if (!c.hidden && state.categories.filter(x => !x.hidden).length === 1) {
       sheet.querySelector('.msg').textContent = 'Keep at least one category showing.'; return;
     }
     sheet.close();
     change(() => { c.hidden = !c.hidden; }, c.hidden ? 'Category shown' : 'Category hidden. Its past entries are kept');
   },
+  'toggle-label': d => {
+    const r = L.running(state), row = $('.quick'), x = row ? row.scrollLeft : 0;
+    if (!r) return;
+    r.labels = r.labels.includes(d.label) ? r.labels.filter(l => l !== d.label) : [...r.labels, d.label];
+    save(); draw();
+    $('.quick').scrollLeft = x;
+    [...document.querySelectorAll('.quick .tag')].find(b => b.dataset.label === d.label)?.focus({ preventScroll: true });
+  },
+  'label-running': () => { const r = L.running(state); if (r) runningLabelSheet(r); },
+  'pick-new': () => {
+    const f = sheet.firstElementChild, v = f.newLabel.value.replace(/\s+/g, ' ').trim();
+    if (!v) return f.newLabel.focus();
+    const old = [...f.querySelectorAll('[name=label]')].find(x => x.value.toLowerCase() === v.toLowerCase());
+    if (old) old.checked = true; else f.querySelector('.ticks-row').insertAdjacentHTML('beforeend', tick(v, true));
+    f.newLabel.value = '';
+  },
+  label: d => labelSheet(d.label),
+  'new-label': () => labelSheet(null),
+  'delete-label': d => { sheet.close(); change(() => L.deleteLabel(state, d.label), 'Label deleted. Its entries are kept'); },
   close: () => sheet.close(),
   backup: async () => {
     if (await share(`hours-backup-${stamp()}.json`, JSON.stringify(state, null, 2), 'application/json')) { localStorage.setItem(BACKUP_KEY, Date.now()); draw(); }

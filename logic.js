@@ -2,11 +2,11 @@
 //
 // state = {
 //   version: 1,
-//   categories: [{ id, name, color, parentId, goalHours, hidden }],
-//   entries:    [{ id, categoryId, start, end, note, tz }]   // end === null: running
+//   categories: [{ id, name, color, goalHours, hidden }],
+//   labels:     [name],                                              // every label, in the order added
+//   entries:    [{ id, categoryId, labels: [name], start, end, note, tz }]   // end === null: running
 // }
-// parentId is null for a top-level category. A subcategory points to its parent,
-// and its time counts towards the parent in every total.
+// An entry has one category and any number of labels. Labels work across categories.
 const Logic = (() => {
   const MIN = 60000, HOUR = 3600000;
   const COLORS = ['#F5B82E', '#EE7A8B', '#5CC2A5', '#4B59BE', '#7DB7EA', '#7A3B78', '#B5502F', '#5E7A35'];
@@ -18,20 +18,16 @@ const Logic = (() => {
     categories: [
       ['classes', 'Classes', COLORS[0]], ['work', 'Work', COLORS[1]],
       ['relaxing', 'Relaxing', COLORS[2]], ['sleeping', 'Sleeping', COLORS[3]],
-    ].map(([id, name, color]) => ({ id, name, color, parentId: null, goalHours: null, hidden: false })),
+    ].map(([id, name, color]) => ({ id, name, color, goalHours: null, hidden: false })),
+    labels: [],
     entries: [],
   });
 
   const running = s => s.entries.find(e => e.end === null) || null;
   const cat = (s, cid) => s.categories.find(c => c.id === cid);
-  function root(s, cid) {
-    let c = cat(s, cid);
-    for (let i = 0; c && c.parentId && i < 10; i++) c = cat(s, c.parentId) || { ...c, parentId: null };
-    return c;
-  }
 
   function newEntry(categoryId, start, end = null, note = '') {
-    return { id: id(), categoryId, start, end, note, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    return { id: id(), categoryId, labels: [], start, end, note, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
   }
 
   // Ends the running entry. Anything under a minute is treated as a mis-tap and dropped.
@@ -61,8 +57,50 @@ const Logic = (() => {
   function totals(s, from, to, now) {
     const out = {};
     for (const x of slices(s, from, to, now)) {
-      const r = root(s, x.entry.categoryId);
-      if (r) out[r.id] = (out[r.id] || 0) + x.to - x.from;
+      const c = x.entry.categoryId;
+      out[c] = (out[c] || 0) + x.to - x.from;
+    }
+    return out;
+  }
+
+  // ---- labels ----
+  const clean = v => String(v).replace(/\s+/g, ' ').trim().slice(0, 30);
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  // Returns the label's stored spelling, adding it if it's new, so "cs 170" and "CS 170" stay one label.
+  function addLabel(s, v) {
+    const name = clean(v);
+    if (!name) return null;
+    const found = s.labels.find(l => same(l, name));
+    if (!found) s.labels.push(name);
+    return found || name;
+  }
+  // Renaming to a label that already exists merges the two.
+  function renameLabel(s, from, v) {
+    const name = clean(v), target = s.labels.find(l => l !== from && same(l, name)) || name;
+    s.labels = [...new Set(s.labels.map(l => l === from ? target : l))];
+    for (const e of s.entries) e.labels = [...new Set(e.labels.map(l => l === from ? target : l))];
+  }
+  function deleteLabel(s, name) {
+    s.labels = s.labels.filter(l => l !== name);
+    for (const e of s.entries) e.labels = e.labels.filter(l => l !== name);
+  }
+  // Labels most used with this category come first. One entry can be left out so
+  // the order doesn't jump around while that entry is being labelled.
+  function rankLabels(s, categoryId, exceptId) {
+    const here = {}, all = {};
+    for (const e of s.entries) if (e.id !== exceptId) for (const l of e.labels) {
+      all[l] = (all[l] || 0) + 1;
+      if (e.categoryId === categoryId) here[l] = (here[l] || 0) + 1;
+    }
+    return s.labels.map((name, i) => ({ name, i, here: here[name] || 0, all: all[name] || 0 }))
+      .sort((a, b) => b.here - a.here || a.i - b.i);
+  }
+  // Time per label within each category. An entry with two labels counts in full under both.
+  function labelTotals(s, from, to, now) {
+    const out = {};
+    for (const x of slices(s, from, to, now)) {
+      const m = out[x.entry.categoryId] ??= new Map();
+      for (const l of x.entry.labels.length ? x.entry.labels : [null]) m.set(l, (m.get(l) || 0) + x.to - x.from);
     }
     return out;
   }
@@ -94,30 +132,32 @@ const Logic = (() => {
       throw new Error('That file isn’t an Hours backup. Choose a file named hours-backup.');
     const categories = d.categories.filter(c => c && typeof c.id === 'string' && typeof c.name === 'string').map(c => ({
       id: c.id, name: c.name, color: COLORS.includes(c.color) ? c.color : COLORS[4],
-      parentId: typeof c.parentId === 'string' ? c.parentId : null,
       goalHours: c.goalHours > 0 ? Number(c.goalHours) : null, hidden: !!c.hidden,
     }));
     const ids = new Set(categories.map(c => c.id));
+    // Backups from before labels existed have none, which is fine.
+    const names = v => Array.isArray(v) ? v.filter(l => typeof l === 'string') : [];
+    const labelled = { labels: [] };
+    names(d.labels).forEach(l => addLabel(labelled, l));
     let live = false;
     const entries = d.entries.filter(e => {
       if (!e || !ids.has(e.categoryId) || !Number.isFinite(e.start)) return false;
       if (e.end === null) { if (live) return false; return live = true; }
       return Number.isFinite(e.end) && e.end > e.start;
-    }).map(e => ({ id: String(e.id), categoryId: e.categoryId, start: e.start, end: e.end, note: String(e.note || ''), tz: String(e.tz || '') }));
+    }).map(e => ({ id: String(e.id), categoryId: e.categoryId, labels: [...new Set(names(e.labels).map(l => addLabel(labelled, l)).filter(Boolean))], start: e.start, end: e.end, note: String(e.note || ''), tz: String(e.tz || '') }));
     if (!categories.length) throw new Error('That backup has no categories in it.');
-    return { version: 1, categories, entries };
+    return { version: 1, categories, labels: labelled.labels, entries };
   }
 
   function csv(s) {
     // A leading = + - @ would run as a formula in a spreadsheet.
     const q = v => '"' + String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"';
     const rows = s.entries.filter(e => e.end !== null).map(e => {
-      const c = cat(s, e.categoryId), r = root(s, e.categoryId);
-      return [r.name, c === r ? '' : c.name, new Date(e.start).toISOString(), new Date(e.end).toISOString(), Math.round((e.end - e.start) / MIN), e.tz, e.note].map(q).join(',');
+      return [cat(s, e.categoryId).name, e.labels.join('; '), new Date(e.start).toISOString(), new Date(e.end).toISOString(), Math.round((e.end - e.start) / MIN), e.tz, e.note].map(q).join(',');
     });
-    return ['category,subcategory,start_utc,end_utc,minutes,time_zone,note', ...rows].join('\n');
+    return ['category,labels,start_utc,end_utc,minutes,time_zone,note', ...rows].join('\n');
   }
 
-  return { MIN, HOUR, COLORS, LIGHT_TEXT, id, fresh, running, cat, root, newEntry, start, stop, dayStart, weekStart, slices, totals, overlaps, put, parse, csv };
+  return { MIN, HOUR, COLORS, LIGHT_TEXT, id, fresh, running, cat, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, rankLabels, labelTotals, overlaps, put, parse, csv };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;
