@@ -48,21 +48,11 @@ function draw() {
   const now = Date.now();
   drawnDay = L.dayStart(now);
   view.className = tab;
-  const tops = {};
-  document.querySelectorAll('.field').forEach(f => { tops[f.dataset.cat] = f.getBoundingClientRect().top; });
+  const listTop = $('.fields')?.scrollTop || 0;
   view.innerHTML = { now: drawNow, day: drawDay, week: drawWeek, setup: drawSetup }[tab](now);
   document.querySelectorAll('#tabs button').forEach(b =>
     b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  slideFields(tops);
-}
-
-// Slides categories from where they were, so it's clear what moved to the top.
-function slideFields(tops) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  document.querySelectorAll('.field').forEach(f => {
-    const by = tops[f.dataset.cat] - f.getBoundingClientRect().top;
-    if (by) f.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
-  });
+  if ($('.fields')) $('.fields').scrollTop = listTop;
 }
 
 function drawNow(now) {
@@ -70,16 +60,20 @@ function drawNow(now) {
   const active = r && r.categoryId;
   const installHint = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
     ? '<p class="hint">Add Hours to your Home Screen before you start: tap Share, then Add to Home Screen. The Home Screen app keeps its own data, so anything logged here won’t carry over.</p>' : '';
-  const cats = state.categories.filter(c => !c.archived || c.id === active)
-    .sort((a, b) => (b.id === active) - (a.id === active)); // running first, the rest in the order set in Setup
+  // The panel shows what's running and is always there, so the list under it never moves.
+  const c = r && L.cat(state, active);
+  const panel = r
+    ? `<section class="current paint" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
+        <span class="name">${esc(c.name)}</span><span><span class="clock num" id="clock">${clock(now - r.start)}</span><br>Since ${time(r.start)}. Tap to stop.</span></button>
+        <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button>${quickLabels(r)}</section>`
+    : '<section class="current idle"><p class="name">Nothing running</p><p>Tap a category to start it.</p></section>';
+  const row = x => `<div class="field paint" data-cat="${esc(x.id)}" style="${paint(x.color)}"><button class="hit" ${x.id === active
+      ? `data-act="stop" aria-label="${esc(x.name)}, running. Tap to stop."`
+      : `data-act="start" data-id="${esc(x.id)}" aria-label="Start ${esc(x.name)}"`}>
+      <span class="name">${esc(x.name)}</span><span class="num">${x.id === active ? 'Running' : sums[x.id] ? dur(sums[x.id]) + ' today' : ''}</span></button></div>`;
   return `<div class="today"><div class="top"><h1>${date(now, { weekday: 'long' })}</h1><span class="soft">${date(now, { day: 'numeric', month: 'long' })}</span></div>
-    <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}
-    <div class="fields">${cats.map(c => c.id === active
-      ? `<div class="field paint on" data-cat="${esc(c.id)}" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
-          <span class="name">${esc(c.name)}</span><span><span class="clock num" id="clock">${clock(now - r.start)}</span><br>Since ${time(r.start)}. Tap to stop.</span></button>
-          <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button>${quickLabels(r)}</div>`
-      : `<div class="field paint" data-cat="${esc(c.id)}" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
-          <span class="name">${esc(c.name)}</span><span class="num">${sums[c.id] ? dur(sums[c.id]) + ' today' : ''}</span></button></div>`).join('')}</div>`;
+    <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}${panel}
+    <div class="fields">${state.categories.filter(x => !x.archived).map(row).join('')}</div>`;
 }
 
 // Under the running timer: labels already used with this category, plus any never used yet.
@@ -324,12 +318,11 @@ function say(text, undo) {
 }
 const stopText = s => s && (s.dropped ? `${L.cat(state, s.entry.categoryId).name} ran under a minute, so it wasn’t saved` : `${L.cat(state, s.entry.categoryId).name} saved, ${dur(s.entry.end - s.entry.start)}`);
 
-// Categories move when one starts or stops, so a double tap would land on a different one. Ignore the second tap.
+// Ignores the second half of a double tap, which would undo or replace the first.
 function switchTo(fn) {
   if (performance.now() - switchedAt < 500) return;
   change(fn);
   switchedAt = performance.now();
-  view.scrollTop = 0;
 }
 
 const acts = {
