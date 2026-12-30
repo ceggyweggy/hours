@@ -42,7 +42,7 @@ p { max-width: 60ch; }
 .hint { margin: 0 16px 14px; padding: 12px 14px; background: var(--raised); border-radius: 10px; font-size: 15px; }
 .fields { flex: 1; display: flex; flex-direction: column; }
 .field { position: relative; flex: 1 0 84px; display: flex; transition: flex-grow .28s ease; }
-.field.on { flex: 2.6 0 236px; flex-direction: column; }
+.field.on { z-index: 1; flex: 2.6 0 236px; flex-direction: column; }
 .field .hit { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; text-align: left; color: inherit; }
 .field .name { font-size: 26px; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
 .field .hit:active { background: rgb(0 0 0 / .1); }
@@ -113,6 +113,9 @@ details[open] > summary::before { transform: rotate(45deg); }
 .cats .split { display: flex; border-bottom: 1px solid var(--line); }
 .cats .split button { flex: 1; min-width: 0; border: 0; }
 .cats .split .restore { flex: none; width: auto; padding: 0 0 0 16px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.cats .split .grip { flex: none; width: 48px; justify-content: flex-end; touch-action: none; cursor: grab; -webkit-touch-callout: none; }
+.grip::before { content: ''; width: 20px; height: 14px; border: solid var(--soft); border-width: 2.5px 0; background: linear-gradient(var(--soft), var(--soft)) center / 100% 2.5px no-repeat; }
+.cats .dragging { position: relative; z-index: 1; background: var(--raised); box-shadow: 0 0 0 4px var(--raised), 0 6px 18px 4px rgb(12 15 35 / .3); }
 .btn { min-height: 48px; padding: 0 18px; border-radius: 10px; font-weight: 700; background: var(--raised); border: 1px solid var(--line); }
 .btn.main { background: var(--ink); color: var(--ground); border-color: var(--ink); }
 .btn.danger { color: var(--danger); }

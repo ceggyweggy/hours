@@ -38,6 +38,12 @@ const Logic = (() => {
   const running = s => s.entries.find(e => e.end === null) || null;
   const cat = (s, cid) => s.categories.find(c => c.id === cid);
 
+  // The order of the list is the order on screen. Archived categories go after the active ones.
+  function reorder(s, ids) {
+    const moved = ids.map(i => cat(s, i)).filter(Boolean);
+    s.categories = [...moved, ...s.categories.filter(c => !moved.includes(c))];
+  }
+
   function newEntry(categoryId, start, end = null, note = '') {
     return { id: id(), categoryId, labels: [], start, end, note, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
   }
@@ -170,6 +176,6 @@ const Logic = (() => {
     return ['category,labels,start_utc,end_utc,minutes,time_zone,note', ...rows].join('\n');
   }
 
-  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, rankLabels, labelTotals, overlaps, put, parse, csv };
+  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, reorder, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, rankLabels, labelTotals, overlaps, put, parse, csv };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

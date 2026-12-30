@@ -1,7 +1,7 @@
 const L = Logic, KEY = 'hours.v1', BACKUP_KEY = 'hours.lastBackup';
 const $ = q => document.querySelector(q);
 const view = $('#view'), sheet = $('#sheet'), toast = $('#toast');
-let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay, archiveOpen = false;
+let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay, archiveOpen = false, switchedAt = -Infinity;
 
 // ---------- storage ----------
 let state = load();
@@ -48,9 +48,21 @@ function draw() {
   const now = Date.now();
   drawnDay = L.dayStart(now);
   view.className = tab;
+  const tops = {};
+  document.querySelectorAll('.field').forEach(f => { tops[f.dataset.cat] = f.getBoundingClientRect().top; });
   view.innerHTML = { now: drawNow, day: drawDay, week: drawWeek, setup: drawSetup }[tab](now);
   document.querySelectorAll('#tabs button').forEach(b =>
     b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  slideFields(tops);
+}
+
+// Slides categories from where they were, so it's clear what moved to the top.
+function slideFields(tops) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.field').forEach(f => {
+    const by = tops[f.dataset.cat] - f.getBoundingClientRect().top;
+    if (by) f.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
+  });
 }
 
 function drawNow(now) {
@@ -58,14 +70,15 @@ function drawNow(now) {
   const active = r && r.categoryId;
   const installHint = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
     ? '<p class="hint">Add Hours to your Home Screen before you start: tap Share, then Add to Home Screen. The Home Screen app keeps its own data, so anything logged here won’t carry over.</p>' : '';
-  const cats = state.categories.filter(c => !c.archived || c.id === active);
+  const cats = state.categories.filter(c => !c.archived || c.id === active)
+    .sort((a, b) => (b.id === active) - (a.id === active)); // running first, the rest in the order set in Setup
   return `<div class="today"><div class="top"><h1>${date(now, { weekday: 'long' })}</h1><span class="soft">${date(now, { day: 'numeric', month: 'long' })}</span></div>
     <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}
     <div class="fields">${cats.map(c => c.id === active
-      ? `<div class="field paint on" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
+      ? `<div class="field paint on" data-cat="${esc(c.id)}" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
           <span class="name">${esc(c.name)}</span><span><span class="clock num" id="clock">${clock(now - r.start)}</span><br>Since ${time(r.start)}. Tap to stop.</span></button>
           <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button>${quickLabels(r)}</div>`
-      : `<div class="field paint" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
+      : `<div class="field paint" data-cat="${esc(c.id)}" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
           <span class="name">${esc(c.name)}</span><span class="num">${sums[c.id] ? dur(sums[c.id]) + ' today' : ''}</span></button></div>`).join('')}</div>`;
 }
 
@@ -118,10 +131,10 @@ function labelRows(m) {
 
 function drawSetup() {
   const last = Number(localStorage.getItem(BACKUP_KEY));
-  const row = c => `<li><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button></li>`;
+  const row = c => `<li class="split" data-cat="${esc(c.id)}"><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button><button class="grip" aria-label="Move ${esc(c.name)}. Drag, or use the up and down arrow keys."></button></li>`;
   const archived = state.categories.filter(c => c.archived);
   const archivedRow = c => `<li class="split"><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span></button><button class="restore" data-act="archive" data-id="${esc(c.id)}" aria-label="Restore ${esc(c.name)}">Restore</button></li>`;
-  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats">${state.categories.filter(c => !c.archived).map(row).join('')}</ul>
+  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats" id="order">${state.categories.filter(c => !c.archived).map(row).join('')}</ul>
     ${archived.length ? `<details id="archived" ${archiveOpen ? 'open' : ''}><summary>Archived <span class="soft">${archived.length}</span></summary><ul class="cats">${archived.map(archivedRow).join('')}</ul></details>` : ''}
     <div class="btns"><button class="btn" data-act="new-cat">Add category</button></div>
     <h2>Labels</h2>${state.labels.length ? `<ul class="cats">${state.labels.map(l => {
@@ -311,9 +324,17 @@ function say(text, undo) {
 }
 const stopText = s => s && (s.dropped ? `${L.cat(state, s.entry.categoryId).name} ran under a minute, so it wasn’t saved` : `${L.cat(state, s.entry.categoryId).name} saved, ${dur(s.entry.end - s.entry.start)}`);
 
+// Categories move when one starts or stops, so a double tap would land on a different one. Ignore the second tap.
+function switchTo(fn) {
+  if (performance.now() - switchedAt < 500) return;
+  change(fn);
+  switchedAt = performance.now();
+  view.scrollTop = 0;
+}
+
 const acts = {
-  start: d => change(() => stopText(L.start(state, d.id, Date.now())), null),
-  stop: () => change(() => stopText(L.stop(state, Date.now()))),
+  start: d => switchTo(() => stopText(L.start(state, d.id, Date.now()))),
+  stop: () => switchTo(() => stopText(L.stop(state, Date.now()))),
   edit: d => { const e = state.entries.find(x => x.id === d.id); if (e) entrySheet(e, false); },
   delete: d => { sheet.close(); change(() => { state.entries = state.entries.filter(e => e.id !== d.id); }, 'Entry deleted'); },
   fill: d => entrySheet(L.newEntry(firstCat(), +d.from, +d.to), true),
@@ -372,6 +393,49 @@ document.addEventListener('click', ev => {
     return go(b.dataset.tab);
   }
   acts[b.dataset.act](b.dataset);
+});
+
+// ---------- reordering ----------
+function saveOrder() {
+  const ids = [...document.querySelectorAll('#order > li')].map(li => li.dataset.cat);
+  if (ids.every((x, i) => state.categories[i] && state.categories[i].id === x)) return;
+  change(() => L.reorder(state, ids), 'Order saved');
+}
+view.addEventListener('pointerdown', ev => {
+  const grip = ev.target.closest('.grip');
+  if (!grip || !ev.isPrimary || ev.button) return;
+  ev.preventDefault();
+  const li = grip.closest('li');
+  let from = ev.clientY;
+  li.classList.add('dragging');
+  const move = e => {
+    if (e.pointerId !== ev.pointerId) return;
+    // Move the neighbours around the held row. The held row stays put in the page, or the touch would be lost.
+    for (;;) {
+      const prev = li.previousElementSibling, next = li.nextElementSibling, by = e.clientY - from;
+      if (next && by > next.offsetHeight / 2) { from += next.offsetHeight; li.before(next); }
+      else if (prev && by < -prev.offsetHeight / 2) { from -= prev.offsetHeight; li.after(prev); }
+      else { li.style.transform = `translateY(${by}px)`; break; }
+    }
+  };
+  const end = e => {
+    if (e.pointerId !== ev.pointerId) return;
+    removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+    li.classList.remove('dragging'); li.style.transform = '';
+    saveOrder();
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+});
+view.addEventListener('keydown', ev => {
+  const grip = ev.target.closest('.grip');
+  if (!grip || !['ArrowUp', 'ArrowDown'].includes(ev.key)) return;
+  ev.preventDefault();
+  const li = grip.closest('li'), id = li.dataset.cat, up = ev.key === 'ArrowUp';
+  const other = up ? li.previousElementSibling : li.nextElementSibling;
+  if (!other) return;
+  if (up) li.after(other); else li.before(other);
+  saveOrder();
+  [...document.querySelectorAll('#order > li')].find(x => x.dataset.cat === id).querySelector('.grip').focus();
 });
 
 // Remembers whether the archived list is open when the screen redraws. (toggle doesn't bubble.)
