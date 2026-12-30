@@ -1,0 +1,277 @@
+const L = Logic, KEY = 'hours.v1', BACKUP_KEY = 'hours.lastBackup';
+const $ = q => document.querySelector(q);
+const view = $('#view'), sheet = $('#sheet'), toast = $('#toast');
+let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay;
+
+// ---------- storage ----------
+let state = load();
+function load() {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return L.fresh();
+  try { return L.parse(raw); }
+  catch { localStorage.setItem(KEY + '.damaged', raw); return L.fresh(); } // keep the original for rescue
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+  catch { say('Couldn’t save. Free up space on your phone, then try again.'); return false; }
+}
+// Makes a change, saves it and offers to undo it.
+function change(fn, message) {
+  const before = JSON.stringify(state);
+  const text = fn() || message;
+  if (!save()) { state = JSON.parse(before); draw(); return; }
+  draw();
+  if (text) say(text, () => { state = JSON.parse(before); save(); draw(); });
+}
+
+// ---------- formatting ----------
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const time = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const date = (t, o) => new Date(t).toLocaleDateString([], o);
+const pad = n => String(n).padStart(2, '0');
+function dur(ms) { const m = Math.floor(ms / L.MIN), h = Math.floor(m / 60); return h ? `${h}h ${pad(m % 60)}m` : `${m}m`; }
+function clock(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; }
+const ink = c => L.LIGHT_TEXT.includes(c) ? '#FFFFFF' : '#1A1F3D';
+const paint = c => `background:${c};color:${ink(c)}`;
+const local = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+function band(from, to, now) {
+  const pos = t => (t - from) / (to - from) * 100;
+  const parts = L.slices(state, from, to, now).map(x =>
+    `<i style="left:${pos(x.from)}%;width:${pos(x.to) - pos(x.from)}%;background:${L.cat(state, x.entry.categoryId).color}"></i>`);
+  if (now >= from && now < to) parts.push(`<i class="cursor" style="left:${pos(now)}%"></i>`);
+  return `<div class="band" aria-hidden="true">${parts.join('')}</div>`;
+}
+const ticks = '<div class="ticks" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
+
+// ---------- screens ----------
+function draw() {
+  const now = Date.now();
+  drawnDay = L.dayStart(now);
+  view.className = tab;
+  view.innerHTML = { now: drawNow, day: drawDay, week: drawWeek, setup: drawSetup }[tab](now);
+  document.querySelectorAll('#tabs button').forEach(b =>
+    b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+}
+
+function drawNow(now) {
+  const from = L.dayStart(now), to = L.dayStart(now, 1), sums = L.totals(state, from, to, now), r = L.running(state);
+  const active = r && L.root(state, r.categoryId).id;
+  const installHint = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone
+    ? '<p class="hint">Add Hours to your Home Screen before you start: tap Share, then Add to Home Screen. The Home Screen app keeps its own data, so anything logged here won’t carry over.</p>' : '';
+  const cats = state.categories.filter(c => !c.parentId && (!c.hidden || c.id === active));
+  return `<div class="today"><div class="top"><h1>${date(now, { weekday: 'long' })}</h1><span class="soft">${date(now, { day: 'numeric', month: 'long' })}</span></div>
+    <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}
+    <div class="fields">${cats.map(c => c.id === active
+      ? `<div class="field on" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
+          <span class="name">${esc(c.name)}</span><span><span class="clock num" id="clock">${clock(now - r.start)}</span><br>Since ${time(r.start)}. Tap to stop.</span></button>
+          <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button></div>`
+      : `<div class="field" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
+          <span class="name">${esc(c.name)}</span><span class="num">${sums[c.id] ? dur(sums[c.id]) + ' today' : ''}</span></button></div>`).join('')}</div>`;
+}
+
+function drawDay(now) {
+  const from = L.dayStart(now, dayOff), to = L.dayStart(now, dayOff + 1), end = Math.min(to, now);
+  const items = [], gap = (a, b) => { if (b - a >= 5 * L.MIN) items.push({ gap: true, from: a, to: b }); };
+  let at = from;
+  for (const x of L.slices(state, from, to, now)) { gap(at, x.from); items.push(x); at = Math.max(at, x.to); }
+  gap(at, end);
+  const title = dayOff === 0 ? 'Today' : dayOff === -1 ? 'Yesterday' : date(from, { weekday: 'long' });
+  return `<div class="head"><div><h1>${title}</h1><span class="soft">${date(from, { day: 'numeric', month: 'long', year: 'numeric' })}</span></div>
+    <div class="step"><button data-act="day" data-by="-1" aria-label="Previous day">‹</button><button data-act="day" data-by="1" aria-label="Next day" ${dayOff >= 0 ? 'disabled' : ''}>›</button></div></div>
+    ${band(from, to, now)}${ticks}
+    <ol class="log">${items.map(x => {
+      const h = Math.round(Math.min(150, Math.max(56, (x.to - x.from) / L.HOUR * 26)));
+      if (x.gap) return `<li class="gap"><button style="min-height:${Math.min(h, 72)}px" data-act="fill" data-from="${x.from}" data-to="${x.to}"><span class="bar"></span><span class="body"><span>Nothing logged. Tap to fill in.</span><span class="num">${dur(x.to - x.from)}</span></span></button></li>`;
+      const e = x.entry, c = L.cat(state, e.categoryId);
+      return `<li><button style="min-height:${h}px" data-act="edit" data-id="${esc(e.id)}"><span class="bar" style="background:${c.color}"></span><span class="body"><span><strong>${esc(c.name)}</strong><span class="soft small num">${time(e.start)} to ${e.end ? time(e.end) : 'now'}</span>${e.note ? `<br><span class="small note">${esc(e.note)}</span>` : ''}</span><span class="num">${dur(x.to - x.from)}</span></span></button></li>`;
+    }).join('')}</ol>
+    <button class="btn" data-act="add">Add entry</button>`;
+}
+
+function drawWeek(now) {
+  const from = L.weekStart(now, weekOff), to = L.weekStart(now, weekOff + 1), sums = L.totals(state, from, to, now);
+  const cats = state.categories.filter(c => !c.parentId && (!c.hidden || sums[c.id]));
+  const days = [0, 1, 2, 3, 4, 5, 6].map(i => L.dayStart(from, i));
+  const range = `${date(from, { day: 'numeric', month: 'short' })} to ${date(days[6], { day: 'numeric', month: 'short' })}`;
+  return `<div class="head"><div><h1>${weekOff === 0 ? 'This week' : weekOff === -1 ? 'Last week' : range}</h1>${weekOff > -2 ? `<span class="soft">${range}</span>` : ''}</div>
+    <div class="step"><button data-act="week" data-by="-1" aria-label="Previous week">‹</button><button data-act="week" data-by="1" aria-label="Next week" ${weekOff >= 0 ? 'disabled' : ''}>›</button></div></div>
+    <div class="weekband">${days.map(d => `<button data-act="open-day" data-day="${d}" ${d > now ? 'disabled' : ''} aria-label="Open ${date(d, { weekday: 'long' })}">${date(d, { weekday: 'short' })}</button>${band(d, L.dayStart(d, 1), now)}`).join('')}<span></span>${ticks}</div>
+    <h2>Totals</h2><ul class="totals">${cats.map(c => {
+      const t = sums[c.id] || 0, g = c.goalHours, share = g ? t / (g * L.HOUR) : t / (to - from);
+      return `<li><div class="row"><strong>${esc(c.name)}</strong><span class="num">${dur(t)}${g ? ` of ${g}h` : ''}</span></div><div class="meter" aria-hidden="true"><i style="width:${Math.min(100, share * 100)}%;background:${c.color}"></i></div></li>`;
+    }).join('')}</ul>
+    <p class="soft small">${cats.some(c => c.goalHours) ? 'Bars show progress towards your goal, or share of the whole week where there’s no goal.' : 'Bars show share of the whole week. Set weekly goals in Setup.'}</p>`;
+}
+
+function drawSetup() {
+  const last = Number(localStorage.getItem(BACKUP_KEY));
+  const row = c => `<li><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.hidden ? 'Hidden' : c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button></li>`;
+  return `<h1>Setup</h1><h2>Categories</h2><ul class="cats">${state.categories.filter(c => !c.parentId).map(row).join('')}</ul>
+    <div class="btns"><button class="btn" data-act="new-cat">Add category</button></div>
+    <h2>Backup</h2><p>Your data is only on this phone. Save a backup to Files or iCloud now and then.</p>
+    <p class="soft small">${last ? `Last backup ${date(last, { day: 'numeric', month: 'long', year: 'numeric' })}` : 'No backup yet'}</p>
+    <div class="btns"><button class="btn main" data-act="backup">Save backup</button><button class="btn" data-act="restore">Restore backup</button><button class="btn" data-act="csv">Export spreadsheet</button></div>`;
+}
+
+// ---------- sheets ----------
+function openSheet(html, onSubmit, onReady) {
+  sheet.innerHTML = `<form method="dialog" novalidate>${html}</form>`;
+  const form = sheet.firstElementChild;
+  form.onsubmit = ev => { ev.preventDefault(); onSubmit(form); };
+  sheet.showModal();
+  if (onReady) onReady(form);
+}
+const cancel = '<button type="button" class="btn" data-act="close">Cancel</button>';
+
+function entrySheet(entry, isNew) {
+  const live = entry.end === null;
+  const options = state.categories.filter(c => !c.hidden || c.id === entry.categoryId)
+    .map(c => `<option value="${esc(c.id)}" ${c.id === entry.categoryId ? 'selected' : ''}>${esc(c.parentId ? `${L.root(state, c.id).name}: ${c.name}` : c.name)}</option>`).join('');
+  let confirmed = '';
+  openSheet(`<h2>${isNew ? 'Add entry' : live ? 'Edit running entry' : 'Edit entry'}</h2>
+    <label>Category<select name="cat">${options}</select></label>
+    <label>Start<input type="datetime-local" name="start" value="${local(entry.start)}"></label>
+    ${live ? '' : `<label>End<input type="datetime-local" name="end" value="${local(entry.end)}"></label>`}
+    <label>Note<input name="note" maxlength="200" value="${esc(entry.note)}"></label>
+    <p class="msg" role="alert"></p>
+    <div class="btns"><button class="btn main">Save entry</button>${cancel}${isNew ? '' : `<button type="button" class="btn danger" data-act="delete" data-id="${esc(entry.id)}">Delete entry</button>`}</div>`,
+  f => {
+    const now = Date.now(), msg = f.querySelector('.msg'), fail = t => { msg.className = 'msg bad'; msg.textContent = t; };
+    // Keep the stored seconds when a time wasn't touched.
+    const read = (field, old) => f[field].value === local(old) ? old : new Date(f[field].value).getTime();
+    const start = read('start', entry.start), end = live ? null : read('end', entry.end);
+    if (!Number.isFinite(start) || (!live && !Number.isFinite(end))) return fail('Fill in both the date and the time.');
+    if (start > now || end > now) return fail('Times can’t be in the future.');
+    if (!live && end - start < L.MIN) return fail('The end has to be after the start.');
+    const next = { ...entry, categoryId: f.cat.value, start, end, note: f.note.value.trim() };
+    const hits = L.overlaps(state, next, now), key = `${start}/${end}`;
+    if (hits.length && confirmed !== key) {
+      confirmed = key;
+      const names = hits.slice(0, 3).map(o => `${L.cat(state, o.categoryId).name} (${time(o.start)} to ${o.end ? time(o.end) : 'now'})`).join(', ');
+      msg.className = 'msg';
+      msg.textContent = `This overlaps ${names}${hits.length > 3 ? ` and ${hits.length - 3} more` : ''}. Saving will trim what overlaps.`;
+      f.querySelector('.main').textContent = 'Save and trim';
+      return;
+    }
+    sheet.close();
+    change(() => L.put(state, next, now), 'Entry saved');
+  });
+}
+
+function catSheet(c) {
+  const isNew = !c;
+  const used = new Set(state.categories.map(x => x.color));
+  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], parentId: null, goalHours: null, hidden: false };
+  openSheet(`<h2>${isNew ? 'Add category' : 'Edit category'}</h2>
+    <label>Name<input name="name" maxlength="30" value="${esc(c.name)}"></label>
+    <fieldset><legend>Colour</legend><div class="swatches">${L.COLORS.map((x, i) => `<label><input type="radio" name="color" value="${x}" aria-label="Colour ${i + 1}" ${x === c.color ? 'checked' : ''}><span style="background:${x}"></span></label>`).join('')}</div></fieldset>
+    <label>Weekly goal in hours (optional)<input name="goal" inputmode="decimal" value="${c.goalHours ?? ''}"></label>
+    <p class="msg bad" role="alert"></p>
+    <div class="btns"><button class="btn main">Save category</button>${cancel}${isNew ? '' : `<button type="button" class="btn" data-act="hide" data-id="${esc(c.id)}">${c.hidden ? 'Show category' : 'Hide category'}</button>`}</div>`,
+  f => {
+    const name = f.name.value.trim(), raw = f.goal.value.trim().replace(',', '.'), goal = raw ? Number(raw) : null;
+    const msg = f.querySelector('.msg');
+    if (!name) return msg.textContent = 'Give the category a name.';
+    if (goal !== null && !(goal > 0 && goal <= 168)) return msg.textContent = 'Enter a goal between 0 and 168 hours, or leave it empty.';
+    sheet.close();
+    change(() => {
+      const next = { ...c, name, color: f.color.value, goalHours: goal };
+      if (isNew) state.categories.push(next); else state.categories = state.categories.map(x => x.id === c.id ? next : x);
+    }, 'Category saved');
+  });
+}
+
+// ---------- backup ----------
+async function share(name, text, type) {
+  const file = new File([text], name, { type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return true;
+}
+const stamp = () => local(Date.now()).slice(0, 10);
+
+$('#restore-file').onchange = async ev => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  let next;
+  try { next = L.parse(await file.text()); } catch (e) { return say(e.message); }
+  openSheet(`<h2>Restore this backup?</h2><p>It has ${next.entries.length} entries. It will replace the ${state.entries.length} entries on this phone.</p>
+    <div class="btns"><button class="btn main">Restore backup</button>${cancel}</div>`,
+  () => { sheet.close(); change(() => { state = next; }, 'Backup restored'); });
+};
+
+// ---------- events ----------
+function say(text, undo) {
+  clearTimeout(toastTimer);
+  toast.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  if (undo) toast.lastElementChild.onclick = () => { toast.hidden = true; undo(); };
+  toast.hidden = false;
+  toastTimer = setTimeout(() => { toast.hidden = true; }, undo ? 8000 : 6000);
+}
+const stopText = s => s && (s.dropped ? `${L.cat(state, s.entry.categoryId).name} ran under a minute, so it wasn’t saved` : `${L.cat(state, s.entry.categoryId).name} saved, ${dur(s.entry.end - s.entry.start)}`);
+
+const acts = {
+  start: d => change(() => stopText(L.start(state, d.id, Date.now())), null),
+  stop: () => change(() => stopText(L.stop(state, Date.now()))),
+  edit: d => { const e = state.entries.find(x => x.id === d.id); if (e) entrySheet(e, false); },
+  delete: d => { sheet.close(); change(() => { state.entries = state.entries.filter(e => e.id !== d.id); }, 'Entry deleted'); },
+  fill: d => entrySheet(L.newEntry(firstCat(), +d.from, +d.to), true),
+  add: () => {
+    const now = Date.now(), end = dayOff === 0 ? now : L.dayStart(now, dayOff) + 12 * L.HOUR;
+    entrySheet(L.newEntry(firstCat(), end - L.HOUR, end), true);
+  },
+  day: d => { dayOff = Math.min(0, dayOff + +d.by); draw(); },
+  week: d => { weekOff = Math.min(0, weekOff + +d.by); draw(); },
+  'open-day': d => { dayOff = Math.round((+d.day - L.dayStart(Date.now())) / (24 * L.HOUR)); go('day'); },
+  cat: d => catSheet(L.cat(state, d.id)),
+  'new-cat': () => catSheet(null),
+  hide: d => {
+    const c = L.cat(state, d.id);
+    if (!c.hidden && state.categories.filter(x => !x.hidden && !x.parentId).length === 1) {
+      sheet.querySelector('.msg').textContent = 'Keep at least one category showing.'; return;
+    }
+    sheet.close();
+    change(() => { c.hidden = !c.hidden; }, c.hidden ? 'Category shown' : 'Category hidden. Its past entries are kept');
+  },
+  close: () => sheet.close(),
+  backup: async () => {
+    if (await share(`hours-backup-${stamp()}.json`, JSON.stringify(state, null, 2), 'application/json')) { localStorage.setItem(BACKUP_KEY, Date.now()); draw(); }
+  },
+  csv: () => share(`hours-${stamp()}.csv`, L.csv(state), 'text/csv'),
+  restore: () => $('#restore-file').click(),
+};
+const firstCat = () => state.categories.find(c => !c.hidden).id;
+function go(t) { tab = t; draw(); view.scrollTop = 0; }
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-act], [data-tab]');
+  if (!b || b.disabled) return;
+  if (b.dataset.tab) {
+    if (b.dataset.tab === 'day') dayOff = 0;
+    if (b.dataset.tab === 'week') weekOff = 0;
+    return go(b.dataset.tab);
+  }
+  acts[b.dataset.act](b.dataset);
+});
+
+// The clock is worked out from the saved start time, so closing the app never loses time.
+setInterval(() => {
+  const now = Date.now();
+  if (L.dayStart(now) !== drawnDay) return draw();
+  const r = L.running(state), el = $('#clock');
+  if (r && el) el.textContent = clock(now - r.start);
+  if (el && now % L.MIN < 1000) $('#today-band').innerHTML = band(L.dayStart(now), L.dayStart(now, 1), now);
+}, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open) draw(); });
+window.addEventListener('storage', ev => { if (ev.key === KEY) { state = load(); draw(); } });
+
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+draw();
