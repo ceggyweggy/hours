@@ -10,7 +10,19 @@
 const Logic = (() => {
   const MIN = 60000, HOUR = 3600000;
   const COLORS = ['#F5B82E', '#EE7A8B', '#5CC2A5', '#4B59BE', '#7DB7EA', '#7A3B78', '#B5502F', '#5E7A35'];
-  const LIGHT_TEXT = ['#4B59BE', '#7A3B78', '#B5502F', '#5E7A35'];
+  const NAVY = '#1A1F3D';
+  const toRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const toHex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+  function luminance(hex) {
+    const [r, g, b] = toRgb(hex).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+    return .2126 * r + .7152 * g + .0722 * b;
+  }
+  function contrast(a, b) { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + .05) / (lo + .05); }
+  // Text colour that stays readable on any background: navy or white, or black for the few mid-tones where neither works.
+  function textOn(hex) {
+    const best = contrast(hex, NAVY) >= contrast(hex, '#FFFFFF') ? NAVY : '#FFFFFF';
+    return contrast(hex, best) >= 4.5 ? best : '#000000';
+  }
   const id = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
   const fresh = () => ({
@@ -131,7 +143,7 @@ const Logic = (() => {
     if (!d || d.version !== 1 || !Array.isArray(d.categories) || !Array.isArray(d.entries) || !d.categories.length)
       throw new Error('That file isn’t an Hours backup. Choose a file named hours-backup.');
     const categories = d.categories.filter(c => c && typeof c.id === 'string' && typeof c.name === 'string').map(c => ({
-      id: c.id, name: c.name, color: COLORS.includes(c.color) ? c.color : COLORS[4],
+      id: c.id, name: c.name, color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color.toUpperCase() : COLORS[4],
       goalHours: c.goalHours > 0 ? Number(c.goalHours) : null, hidden: !!c.hidden,
     }));
     const ids = new Set(categories.map(c => c.id));
@@ -158,6 +170,6 @@ const Logic = (() => {
     return ['category,labels,start_utc,end_utc,minutes,time_zone,note', ...rows].join('\n');
   }
 
-  return { MIN, HOUR, COLORS, LIGHT_TEXT, id, fresh, running, cat, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, rankLabels, labelTotals, overlaps, put, parse, csv };
+  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, rankLabels, labelTotals, overlaps, put, parse, csv };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

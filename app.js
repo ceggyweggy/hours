@@ -31,8 +31,7 @@ const date = (t, o) => new Date(t).toLocaleDateString([], o);
 const pad = n => String(n).padStart(2, '0');
 function dur(ms) { const m = Math.floor(ms / L.MIN), h = Math.floor(m / 60); return h ? `${h}h ${pad(m % 60)}m` : `${m}m`; }
 function clock(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; }
-const ink = c => L.LIGHT_TEXT.includes(c) ? '#FFFFFF' : '#1A1F3D';
-const paint = c => `background:${c};color:${ink(c)}`;
+const paint = c => `--c:${c};--on:${L.textOn(c)}`;
 const local = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 function band(from, to, now) {
@@ -63,10 +62,10 @@ function drawNow(now) {
   return `<div class="today"><div class="top"><h1>${date(now, { weekday: 'long' })}</h1><span class="soft">${date(now, { day: 'numeric', month: 'long' })}</span></div>
     <div id="today-band">${band(from, to, now)}</div>${ticks}</div>${installHint}
     <div class="fields">${cats.map(c => c.id === active
-      ? `<div class="field on" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
+      ? `<div class="field paint on" style="${paint(c.color)}"><button class="hit" data-act="stop" aria-label="Stop ${esc(c.name)}">
           <span class="name">${esc(c.name)}</span><span><span class="clock num" id="clock">${clock(now - r.start)}</span><br>Since ${time(r.start)}. Tap to stop.</span></button>
           <button class="fix" data-act="edit" data-id="${esc(r.id)}">Change start</button>${quickLabels(r)}</div>`
-      : `<div class="field" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
+      : `<div class="field paint" style="${paint(c.color)}"><button class="hit" data-act="start" data-id="${esc(c.id)}" aria-label="Start ${esc(c.name)}">
           <span class="name">${esc(c.name)}</span><span class="num">${sums[c.id] ? dur(sums[c.id]) + ' today' : ''}</span></button></div>`).join('')}</div>`;
 }
 
@@ -227,7 +226,8 @@ function catSheet(c) {
   c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], goalHours: null, hidden: false };
   openSheet(`<h2>${isNew ? 'Add category' : 'Edit category'}</h2>
     <label>Name<input name="name" maxlength="30" value="${esc(c.name)}"></label>
-    <fieldset><legend>Colour</legend><div class="swatches">${L.COLORS.map((x, i) => `<label><input type="radio" name="color" value="${x}" aria-label="Colour ${i + 1}" ${x === c.color ? 'checked' : ''}><span style="background:${x}"></span></label>`).join('')}</div></fieldset>
+    <fieldset class="mixer"><legend>Colour</legend><div class="preview paint" aria-hidden="true"></div>
+      ${['Red', 'Green', 'Blue'].map((n, i) => `<div class="channel"><span>${n}</span><input type="range" min="0" max="255" value="${L.toRgb(c.color)[i]}" aria-label="${n} slider"><input class="num" inputmode="numeric" maxlength="3" value="${L.toRgb(c.color)[i]}" aria-label="${n} value, 0 to 255"></div>`).join('')}</fieldset>
     <label>Weekly goal in hours (optional)<input name="goal" inputmode="decimal" value="${c.goalHours ?? ''}"></label>
     <p class="msg bad" role="alert"></p>
     <div class="btns"><button class="btn main">Save category</button>${cancel}${isNew ? '' : `<button type="button" class="btn" data-act="hide" data-id="${esc(c.id)}">${c.hidden ? 'Show category' : 'Hide category'}</button>`}</div>`,
@@ -235,13 +235,42 @@ function catSheet(c) {
     const name = f.name.value.trim(), raw = f.goal.value.trim().replace(',', '.'), goal = raw ? Number(raw) : null;
     const msg = f.querySelector('.msg');
     if (!name) return msg.textContent = 'Give the category a name.';
+    const rgb = mixerValue(f);
+    if (!rgb) return msg.textContent = 'Red, green and blue each need a whole number from 0 to 255.';
     if (goal !== null && !(goal > 0 && goal <= 168)) return msg.textContent = 'Enter a goal between 0 and 168 hours, or leave it empty.';
     sheet.close();
     change(() => {
-      const next = { ...c, name, color: f.color.value, goalHours: goal };
+      const next = { ...c, name, color: L.toHex(rgb), goalHours: goal };
       if (isNew) state.categories.push(next); else state.categories = state.categories.map(x => x.id === c.id ? next : x);
     }, 'Category saved');
+  }, wireMixer);
+}
+
+// ---------- colour sliders ----------
+const channels = f => [...f.querySelectorAll('.channel')].map(x => ({ slider: x.children[1], box: x.children[2] }));
+function mixerValue(f) {
+  const v = channels(f).map(c => c.box.value.trim());
+  return v.every(x => /^\d{1,3}$/.test(x) && +x <= 255) ? v.map(Number) : null;
+}
+function wireMixer(f) {
+  const cs = channels(f), preview = f.querySelector('.preview');
+  const show = () => {
+    const rgb = cs.map(c => +c.slider.value);
+    preview.style.cssText = paint(L.toHex(rgb));
+    preview.textContent = f.name.value.trim() || 'Category';
+    // Each track shows what moving that slider would do.
+    cs.forEach((c, i) => {
+      const at = v => `rgb(${rgb.map((x, j) => j === i ? v : x).join(',')})`;
+      c.slider.style.setProperty('--track-fill', `linear-gradient(90deg, ${at(0)}, ${at(255)})`);
+    });
+  };
+  cs.forEach(({ slider, box }) => {
+    slider.oninput = () => { box.value = slider.value; show(); };
+    box.oninput = () => { if (/^\d{1,3}$/.test(box.value.trim()) && +box.value <= 255) { slider.value = +box.value; show(); } };
+    box.onfocus = () => box.select();
   });
+  f.name.oninput = show;
+  show();
 }
 
 // ---------- backup ----------
