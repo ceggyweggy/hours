@@ -111,6 +111,16 @@ summary { display: flex; align-items: center; gap: 10px; min-height: 52px; font-
 summary::-webkit-details-marker { display: none; }
 summary::before { content: ''; width: 9px; height: 9px; margin: 0 9px 0 6px; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: rotate(-45deg); transition: transform .2s; }
 details[open] > summary::before { transform: rotate(45deg); }
+.label { border-bottom: 1px solid var(--line); }
+.label summary .name { flex: none; max-width: 55%; overflow-wrap: anywhere; }
+.label .where { flex: 1; min-width: 0; text-align: right; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.options { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 8px 34px; }
+.options .tag { gap: 8px; border-color: var(--line); background: var(--raised); }
+.options .tag[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+.dot { width: 14px; height: 14px; border-radius: 3px; box-shadow: 0 0 0 1.5px var(--raised); }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 6px 34px; }
+.link { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.others summary { min-height: 44px; font-weight: 400; }
 .cats .split { display: flex; border-bottom: 1px solid var(--line); }
 .cats .split button { flex: 1; min-width: 0; border: 0; }
 .cats .split .restore { flex: none; width: auto; padding: 0 0 0 16px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }

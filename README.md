@@ -28,7 +28,7 @@ Don't delete the Home Screen icon to force an update: that deletes your entries.
 ## Data format
 
 - **Category:** `{ id, name, color, goalHours, archived }`. Archived categories keep their entries but can't be used for new ones.
-- **Label:** a name. Labels work across categories, and an entry can have several.
+- **Label:** `{ name, categories }`. The categories decide where a label is offered; an empty list means all of them. An entry can have several labels.
 - **Entry:** `{ id, categoryId, labels, start, end, note, tz }`. Times are epoch milliseconds. `end` is `null` while the entry is running.
 
 ## Things to know

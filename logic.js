@@ -3,10 +3,11 @@
 // state = {
 //   version: 1,
 //   categories: [{ id, name, color, goalHours, archived }],
-//   labels:     [name],                                              // every label, in the order added
+//   labels:     [{ name, categories: [id] }],   // no categories means it's for all of them
 //   entries:    [{ id, categoryId, labels: [name], start, end, note, tz }]   // end === null: running
 // }
-// An entry has one category and any number of labels. Labels work across categories.
+// An entry has one category and any number of labels, stored by name.
+// A label's categories decide where it's offered. They never change entries that already have it.
 const Logic = (() => {
   const MIN = 60000, HOUR = 3600000;
   const COLORS = ['#F5B82E', '#EE7A8B', '#5CC2A5', '#4B59BE', '#7DB7EA', '#7A3B78', '#B5502F', '#5E7A35'];
@@ -84,34 +85,47 @@ const Logic = (() => {
   // ---- labels ----
   const clean = v => String(v).replace(/\s+/g, ' ').trim().slice(0, 30);
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const label = (s, name) => s.labels.find(l => l.name === name);
   // Returns the label's stored spelling, adding it if it's new, so "cs 170" and "CS 170" stay one label.
-  function addLabel(s, v) {
+  // categories only applies to a new label. An empty list means every category.
+  function addLabel(s, v, categories = []) {
     const name = clean(v);
     if (!name) return null;
-    const found = s.labels.find(l => same(l, name));
-    if (!found) s.labels.push(name);
-    return found || name;
+    const found = s.labels.find(l => same(l.name, name));
+    if (!found) s.labels.push({ name, categories });
+    return found ? found.name : name;
   }
-  // Renaming to a label that already exists merges the two.
+  // Renaming to a label that already exists merges the two, including their categories.
   function renameLabel(s, from, v) {
-    const name = clean(v), target = s.labels.find(l => l !== from && same(l, name)) || name;
-    s.labels = [...new Set(s.labels.map(l => l === from ? target : l))];
-    for (const e of s.entries) e.labels = [...new Set(e.labels.map(l => l === from ? target : l))];
+    const name = clean(v), l = label(s, from), twin = s.labels.find(x => x !== l && same(x.name, name));
+    if (twin) {
+      twin.categories = l.categories.length && twin.categories.length ? [...new Set([...twin.categories, ...l.categories])] : [];
+      s.labels = s.labels.filter(x => x !== l);
+    } else l.name = name;
+    const target = twin ? twin.name : name;
+    for (const e of s.entries) e.labels = [...new Set(e.labels.map(x => x === from ? target : x))];
   }
   function deleteLabel(s, name) {
-    s.labels = s.labels.filter(l => l !== name);
+    s.labels = s.labels.filter(l => l.name !== name);
     for (const e of s.entries) e.labels = e.labels.filter(l => l !== name);
   }
-  // Labels most used with this category come first. One entry can be left out so
-  // the order doesn't jump around while that entry is being labelled.
+  // Turns one category on or off for a label. No category id means "all categories".
+  function toggleLabelCategory(s, name, categoryId) {
+    const l = label(s, name);
+    l.categories = !categoryId ? [] : l.categories.includes(categoryId) ? l.categories.filter(c => c !== categoryId) : [...l.categories, categoryId];
+  }
+  // Labels chosen for this category come first, then the ones used with it most. One entry can be
+  // left out so the order doesn't jump around while that entry is being labelled.
   function rankLabels(s, categoryId, exceptId) {
     const here = {}, all = {};
     for (const e of s.entries) if (e.id !== exceptId) for (const l of e.labels) {
       all[l] = (all[l] || 0) + 1;
       if (e.categoryId === categoryId) here[l] = (here[l] || 0) + 1;
     }
-    return s.labels.map((name, i) => ({ name, i, here: here[name] || 0, all: all[name] || 0 }))
-      .sort((a, b) => b.here - a.here || a.i - b.i);
+    return s.labels.map((l, i) => ({
+      name: l.name, i, here: here[l.name] || 0, all: all[l.name] || 0,
+      chosen: l.categories.includes(categoryId), any: !l.categories.length,
+    })).sort((a, b) => b.chosen - a.chosen || b.here - a.here || a.i - b.i);
   }
   // Time per label within each category. An entry with two labels counts in full under both.
   function labelTotals(s, from, to, now) {
@@ -156,7 +170,11 @@ const Logic = (() => {
     // Backups from before labels existed have none, which is fine.
     const names = v => Array.isArray(v) ? v.filter(l => typeof l === 'string') : [];
     const labelled = { labels: [] };
-    names(d.labels).forEach(l => addLabel(labelled, l));
+    // The first version with labels stored plain names.
+    for (const l of Array.isArray(d.labels) ? d.labels : []) {
+      if (typeof l === 'string') addLabel(labelled, l);
+      else if (l && typeof l.name === 'string') addLabel(labelled, l.name, [...new Set(names(l.categories).filter(c => ids.has(c)))]);
+    }
     let live = false;
     const entries = d.entries.filter(e => {
       if (!e || !ids.has(e.categoryId) || !Number.isFinite(e.start)) return false;
@@ -176,6 +194,6 @@ const Logic = (() => {
     return ['category,labels,start_utc,end_utc,minutes,time_zone,note', ...rows].join('\n');
   }
 
-  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, reorder, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, rankLabels, labelTotals, overlaps, put, parse, csv };
+  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, reorder, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, toggleLabelCategory, rankLabels, labelTotals, overlaps, put, parse, csv };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

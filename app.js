@@ -1,7 +1,7 @@
 const L = Logic, KEY = 'hours.v1', BACKUP_KEY = 'hours.lastBackup';
 const $ = q => document.querySelector(q);
 const view = $('#view'), sheet = $('#sheet'), toast = $('#toast');
-let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay, archiveOpen = false, switchedAt = -Infinity;
+let tab = 'now', dayOff = 0, weekOff = 0, toastTimer, drawnDay, archiveOpen = false, openLabels = new Set(), switchedAt = -Infinity;
 
 // ---------- storage ----------
 let state = load();
@@ -76,9 +76,9 @@ function drawNow(now) {
     <div class="fields">${state.categories.filter(x => !x.archived).map(row).join('')}</div>`;
 }
 
-// Under the running timer: labels already used with this category, plus any never used yet.
+// Under the running timer: labels chosen for this category, then all-category labels it has used or that are still new.
 function quickLabels(r) {
-  const names = L.rankLabels(state, r.categoryId, r.id).filter(l => l.here || !l.all).slice(0, 8).map(l => l.name);
+  const names = L.rankLabels(state, r.categoryId, r.id).filter(l => l.chosen || (l.any && (l.here || !l.all))).slice(0, 12).map(l => l.name);
   for (const l of r.labels) if (!names.includes(l)) names.push(l);
   return `<div class="quick" role="group" aria-label="Labels"><button class="tag add" data-act="label-running">Add label</button>${names.map(l =>
     `<button class="tag" data-act="toggle-label" data-label="${esc(l)}" aria-pressed="${r.labels.includes(l)}">${esc(l)}</button>`).join('')}</div>`;
@@ -131,14 +131,21 @@ function drawSetup() {
   return `<h1>Setup</h1><h2>Categories</h2><ul class="cats" id="order">${state.categories.filter(c => !c.archived).map(row).join('')}</ul>
     ${archived.length ? `<details id="archived" ${archiveOpen ? 'open' : ''}><summary>Archived <span class="soft">${archived.length}</span></summary><ul class="cats">${archived.map(archivedRow).join('')}</ul></details>` : ''}
     <div class="btns"><button class="btn" data-act="new-cat">Add category</button></div>
-    <h2>Labels</h2>${state.labels.length ? `<ul class="cats">${state.labels.map(l => {
-      const n = state.entries.filter(e => e.labels.includes(l)).length;
-      return `<li><button data-act="label" data-label="${esc(l)}"><span class="name">${esc(l)}</span><span class="soft small">${n === 1 ? '1 entry' : `${n} entries`}</span></button></li>`;
-    }).join('')}</ul>` : '<p class="soft">Use labels to say what an entry was for, like a course or a type of work. They work across categories.</p>'}
+    <h2>Labels</h2>${state.labels.length ? `<p class="soft small">Open a label to choose which categories it’s for.</p>${state.labels.map(labelRow).join('')}` : '<p class="soft">Use labels to say what an entry was for, like a course or a type of work. You can choose which categories each one is for.</p>'}
     <div class="btns"><button class="btn" data-act="new-label">Add label</button></div>
     <h2>Backup</h2><p>Your data is only on this phone. Save a backup to Files or iCloud now and then.</p>
     <p class="soft small">${last ? `Last backup ${date(last, { day: 'numeric', month: 'long', year: 'numeric' })}` : 'No backup yet'}</p>
     <div class="btns"><button class="btn main" data-act="backup">Save backup</button><button class="btn" data-act="restore">Restore backup</button><button class="btn" data-act="csv">Export spreadsheet</button></div>`;
+}
+
+// A label in Setup. It opens to show the categories it can be used with.
+function labelRow(l) {
+  const n = state.entries.filter(e => e.labels.includes(l.name)).length;
+  const names = state.categories.filter(c => l.categories.includes(c.id)).map(c => c.name).join(', ');
+  const option = (cid, name, on, color) => `<button class="tag" data-act="label-cat" data-label="${esc(l.name)}" data-id="${esc(cid)}" aria-pressed="${on}">${color ? `<span class="dot" style="background:${color}"></span>` : ''}${esc(name)}</button>`;
+  return `<details class="label" data-label="${esc(l.name)}" ${openLabels.has(l.name) ? 'open' : ''}><summary><span class="name">${esc(l.name)}</span><span class="soft small where">${names ? esc(names) : 'All categories'}</span></summary>
+    <div class="options" role="group" aria-label="Categories for ${esc(l.name)}">${option('', 'All categories', !l.categories.length)}${state.categories.filter(c => !c.archived || l.categories.includes(c.id)).map(c => option(c.id, c.name, l.categories.includes(c.id), c.color)).join('')}</div>
+    <div class="foot"><span class="soft small">${n === 1 ? 'Used in 1 entry' : `Used in ${n} entries`}</span><button class="link" data-act="label" data-label="${esc(l.name)}">Rename or delete</button></div></details>`;
 }
 
 // ---------- sheets ----------
@@ -154,15 +161,30 @@ const cancel = '<button type="button" class="btn" data-act="close">Cancel</butto
 // A set of labels to tick, with a box for adding new ones.
 const tick = (l, on) => `<label class="tick"><input type="checkbox" name="label" value="${esc(l)}" ${on ? 'checked' : ''}><span class="tag">${esc(l)}</span></label>`;
 function labelPicker(entry) {
-  return `<fieldset class="picker"><legend>Labels</legend><div class="ticks-row">${L.rankLabels(state, entry.categoryId, entry.id).map(l => tick(l.name, entry.labels.includes(l.name))).join('')}</div>
+  return `<fieldset class="picker"><legend>Labels</legend><div class="ticks-row mine">${L.rankLabels(state, entry.categoryId, entry.id).map(l => tick(l.name, entry.labels.includes(l.name))).join('')}</div>
+    <details class="others"><summary>Labels for other categories</summary><div class="ticks-row"></div></details>
     <div class="new-label"><input name="newLabel" maxlength="30" placeholder="New label" aria-label="New label" autocapitalize="words" enterkeyhint="done"><button type="button" class="btn" data-act="pick-new">Add</button></div></fieldset>`;
 }
-function wirePicker(form) {
+// Sorts the labels into this category's own and the rest. Ticked ones always stay in view.
+function arrange(form, categoryId) {
+  const fits = new Map(L.rankLabels(state, categoryId).map(l => [l.name, l.chosen || l.any]));
+  const mine = form.querySelector('.mine'), others = form.querySelector('.others'), rest = others.querySelector('.ticks-row');
+  const ticks = new Map([...form.querySelectorAll('.tick')].map(t => [t.firstElementChild.value, t]));
+  for (const name of [...fits.keys(), ...[...ticks.keys()].filter(k => !fits.has(k))]) {
+    const t = ticks.get(name);
+    if (t) (fits.get(name) === false && !t.firstElementChild.checked ? rest : mine).append(t);
+  }
+  others.hidden = !rest.children.length;
+}
+function wirePicker(form, categoryId) {
+  arrange(form, categoryId);
+  if (form.cat) form.cat.onchange = () => arrange(form, form.cat.value);
   form.newLabel.onkeydown = ev => { if (ev.key === 'Enter' && form.newLabel.value.trim()) { ev.preventDefault(); acts['pick-new'](); } };
 }
 // Includes text still sitting in the box, so a label isn't lost if Add wasn't tapped.
 const picked = f => [...f.querySelectorAll('[name=label]:checked')].map(x => x.value).concat(f.newLabel.value.trim() ? [f.newLabel.value] : []);
-const storeLabels = list => [...new Set(list.map(l => L.addLabel(state, l)))];
+// A label made while logging starts out belonging to that category.
+const storeLabels = (list, categoryId) => [...new Set(list.map(l => L.addLabel(state, l, [categoryId])))];
 
 function runningLabelSheet(r) {
   openSheet(`<h2>Labels for ${esc(L.cat(state, r.categoryId).name)}</h2>${labelPicker(r).replace('<legend>', '<legend hidden>')}
@@ -170,8 +192,8 @@ function runningLabelSheet(r) {
   f => {
     const list = picked(f);
     sheet.close();
-    change(() => { const e = state.entries.find(x => x.id === r.id); if (e) e.labels = storeLabels(list); }, 'Labels saved');
-  }, wirePicker);
+    change(() => { const e = state.entries.find(x => x.id === r.id); if (e) e.labels = storeLabels(list, e.categoryId); }, 'Labels saved');
+  }, f => wirePicker(f, r.categoryId));
 }
 
 function labelSheet(name) {
@@ -181,7 +203,7 @@ function labelSheet(name) {
   f => {
     const next = f.name.value.trim(), msg = f.querySelector('.msg'), main = f.querySelector('.main');
     if (!next) { msg.className = 'msg bad'; msg.textContent = 'Give the label a name.'; return; }
-    const twin = state.labels.find(l => l !== name && l.toLowerCase() === next.toLowerCase());
+    const twin = state.labels.map(l => l.name).find(l => l !== name && l.toLowerCase() === next.toLowerCase());
     if (twin && !name) { msg.className = 'msg bad'; msg.textContent = `You already have a label called ${twin}.`; return; }
     if (twin && main.dataset.twin !== twin) {
       main.dataset.twin = twin; main.textContent = 'Merge labels'; msg.className = 'msg';
@@ -189,7 +211,12 @@ function labelSheet(name) {
       return;
     }
     sheet.close();
-    change(() => { if (name) L.renameLabel(state, name, next); else L.addLabel(state, next); }, twin ? 'Labels merged' : 'Label saved');
+    change(() => {
+      const wasOpen = openLabels.delete(name);
+      if (name) L.renameLabel(state, name, next);
+      const saved = name ? twin || state.labels.find(l => l.name.toLowerCase() === next.replace(/\s+/g, ' ').toLowerCase()).name : L.addLabel(state, next);
+      if (!name || wasOpen) openLabels.add(saved); // a new label opens so its categories can be picked
+    }, twin ? 'Labels merged' : 'Label saved');
   });
 }
 
@@ -226,8 +253,8 @@ function entrySheet(entry, isNew) {
     }
     const list = picked(f);
     sheet.close();
-    change(() => { next.labels = storeLabels(list); L.put(state, next, now); }, 'Entry saved');
-  }, wirePicker);
+    change(() => { next.labels = storeLabels(list, next.categoryId); L.put(state, next, now); }, 'Entry saved');
+  }, f => wirePicker(f, entry.categoryId));
 }
 
 function catSheet(c) {
@@ -356,12 +383,17 @@ const acts = {
     $('.quick').scrollLeft = x;
     [...document.querySelectorAll('.quick .tag')].find(b => b.dataset.label === d.label)?.focus({ preventScroll: true });
   },
+  'label-cat': d => {
+    L.toggleLabelCategory(state, d.label, d.id);
+    save(); draw();
+    [...document.querySelectorAll('.options .tag')].find(b => b.dataset.label === d.label && b.dataset.id === d.id)?.focus({ preventScroll: true });
+  },
   'label-running': () => { const r = L.running(state); if (r) runningLabelSheet(r); },
   'pick-new': () => {
     const f = sheet.firstElementChild, v = f.newLabel.value.replace(/\s+/g, ' ').trim();
     if (!v) return f.newLabel.focus();
     const old = [...f.querySelectorAll('[name=label]')].find(x => x.value.toLowerCase() === v.toLowerCase());
-    if (old) old.checked = true; else f.querySelector('.ticks-row').insertAdjacentHTML('beforeend', tick(v, true));
+    if (old) { old.checked = true; f.querySelector('.mine').append(old.parentElement); } else f.querySelector('.mine').insertAdjacentHTML('beforeend', tick(v, true));
     f.newLabel.value = '';
   },
   label: d => labelSheet(d.label),
@@ -431,8 +463,11 @@ view.addEventListener('keydown', ev => {
   [...document.querySelectorAll('#order > li')].find(x => x.dataset.cat === id).querySelector('.grip').focus();
 });
 
-// Remembers whether the archived list is open when the screen redraws. (toggle doesn't bubble.)
-view.addEventListener('toggle', ev => { if (ev.target.id === 'archived') archiveOpen = ev.target.open; }, true);
+// Remembers which lists are open when the screen redraws. (toggle doesn't bubble.)
+view.addEventListener('toggle', ev => { if (ev.target.id === 'archived') archiveOpen = ev.target.open;
+  const name = ev.target.dataset.label;
+  if (name && ev.target.isConnected) ev.target.open ? openLabels.add(name) : openLabels.delete(name);
+}, true);
 
 // The clock is worked out from the saved start time, so closing the app never loses time.
 setInterval(() => {
