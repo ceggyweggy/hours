@@ -2,8 +2,9 @@
 //
 // state = {
 //   version: 1,
-//   categories: [{ id, name, color, goalHours, archived }],
+//   categories: [{ id, name, color, goalHours, alertHours, archived }],
 //   labels:     [{ name, categories: [id] }],   // no categories means it's for all of them
+//   reviews:    { 'YYYY-MM-DD': note },        // weekly review notes, by the week's Monday
 //   entries:    [{ id, categoryId, labels: [name], start, end, note, tz }]   // end === null: running
 // }
 // An entry has one category and any number of labels, stored by name.
@@ -24,6 +25,8 @@ const Logic = (() => {
     const best = contrast(hex, NAVY) >= contrast(hex, '#FFFFFF') ? NAVY : '#FFFFFF';
     return contrast(hex, best) >= 4.5 ? best : '#000000';
   }
+  // Hours before a timer counts as long. Categories saved before alerts existed get these too.
+  const ALERT_HOURS = { classes: 3, work: 4, relaxing: 3, sleeping: 10 };
   const id = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
   const fresh = () => ({
@@ -31,8 +34,9 @@ const Logic = (() => {
     categories: [
       ['classes', 'Classes', COLORS[0]], ['work', 'Work', COLORS[1]],
       ['relaxing', 'Relaxing', COLORS[2]], ['sleeping', 'Sleeping', COLORS[3]],
-    ].map(([id, name, color]) => ({ id, name, color, goalHours: null, archived: false })),
+    ].map(([id, name, color]) => ({ id, name, color, goalHours: null, alertHours: ALERT_HOURS[id], archived: false })),
     labels: [],
+    reviews: {},
     entries: [],
   });
 
@@ -66,6 +70,8 @@ const Logic = (() => {
   // Calendar arithmetic goes through Date so clock changes (23 and 25 hour days) work.
   function dayStart(t, offset = 0) { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime(); }
   function weekStart(t, offset = 0) { const d = new Date(t); return dayStart(t, -((d.getDay() + 6) % 7) + offset * 7); }
+
+  const weekKey = t => { const d = new Date(t); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
 
   // Entries cut to a window, so sleep past midnight counts on both days.
   function slices(s, from, to, now) {
@@ -164,7 +170,7 @@ const Logic = (() => {
       throw new Error('That file isn’t an Hours backup. Choose a file named hours-backup.');
     const categories = d.categories.filter(c => c && typeof c.id === 'string' && typeof c.name === 'string').map(c => ({
       id: c.id, name: c.name, color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color.toUpperCase() : COLORS[4],
-      goalHours: c.goalHours > 0 ? Number(c.goalHours) : null, archived: !!(c.archived ?? c.hidden), // called hidden in the first versions
+      goalHours: c.goalHours > 0 ? Number(c.goalHours) : null, alertHours: c.alertHours === undefined ? ALERT_HOURS[c.id] || 3 : c.alertHours > 0 ? Number(c.alertHours) : null, archived: !!(c.archived ?? c.hidden), // called hidden in the first versions
     }));
     const ids = new Set(categories.map(c => c.id));
     // Backups from before labels existed have none, which is fine.
@@ -175,6 +181,7 @@ const Logic = (() => {
       if (typeof l === 'string') addLabel(labelled, l);
       else if (l && typeof l.name === 'string') addLabel(labelled, l.name, [...new Set(names(l.categories).filter(c => ids.has(c)))]);
     }
+    const reviews = Object.fromEntries(Object.entries(d.reviews || {}).filter(([k, v]) => /^\d{4}-\d\d-\d\d$/.test(k) && typeof v === 'string' && v));
     let live = false;
     const entries = d.entries.filter(e => {
       if (!e || !ids.has(e.categoryId) || !Number.isFinite(e.start)) return false;
@@ -182,7 +189,7 @@ const Logic = (() => {
       return Number.isFinite(e.end) && e.end > e.start;
     }).map(e => ({ id: String(e.id), categoryId: e.categoryId, labels: [...new Set(names(e.labels).map(l => addLabel(labelled, l)).filter(Boolean))], start: e.start, end: e.end, note: String(e.note || ''), tz: String(e.tz || '') }));
     if (!categories.length) throw new Error('That backup has no categories in it.');
-    return { version: 1, categories, labels: labelled.labels, entries };
+    return { version: 1, categories, labels: labelled.labels, reviews, entries };
   }
 
   function csv(s) {
@@ -194,6 +201,6 @@ const Logic = (() => {
     return ['category,labels,start_utc,end_utc,minutes,time_zone,note', ...rows].join('\n');
   }
 
-  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, reorder, newEntry, start, stop, dayStart, weekStart, slices, totals, addLabel, renameLabel, deleteLabel, toggleLabelCategory, rankLabels, labelTotals, overlaps, put, parse, csv };
+  return { MIN, HOUR, COLORS, toRgb, toHex, contrast, textOn, id, fresh, running, cat, reorder, newEntry, start, stop, dayStart, weekStart, weekKey, slices, totals, addLabel, renameLabel, deleteLabel, toggleLabelCategory, rankLabels, labelTotals, overlaps, put, parse, csv };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;

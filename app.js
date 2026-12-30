@@ -12,7 +12,7 @@ function load() {
   catch { localStorage.setItem(KEY + '.damaged', raw); return L.fresh(); } // keep the original for rescue
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+  try { localStorage.setItem(KEY, JSON.stringify(state)); syncAlerts(); return true; }
   catch { say('Couldn’t save. Free up space on your phone, then try again.'); return false; }
 }
 // Makes a change, saves it and offers to undo it.
@@ -49,9 +49,9 @@ function draw() {
   drawnDay = L.dayStart(now);
   view.className = tab;
   const listTop = $('.fields')?.scrollTop || 0;
-  view.innerHTML = { now: drawNow, day: drawDay, week: drawWeek, setup: drawSetup }[tab](now);
+  view.innerHTML = { now: drawNow, day: drawDay, week: drawWeek, setup: drawSetup, review: drawReview }[tab](now);
   document.querySelectorAll('#tabs button').forEach(b =>
-    b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    b.dataset.tab === (tab === 'review' ? 'week' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if ($('.fields')) $('.fields').scrollTop = listTop;
 }
 
@@ -111,6 +111,7 @@ function drawWeek(now) {
   return `<div class="head"><div><h1>${weekOff === 0 ? 'This week' : weekOff === -1 ? 'Last week' : range}</h1>${weekOff > -2 ? `<span class="soft">${range}</span>` : ''}</div>
     <div class="step"><button data-act="week" data-by="-1" aria-label="Previous week">‹</button><button data-act="week" data-by="1" aria-label="Next week" ${weekOff >= 0 ? 'disabled' : ''}>›</button></div></div>
     <div class="weekband">${days.map(d => `<button data-act="open-day" data-day="${d}" ${d > now ? 'disabled' : ''} aria-label="Open ${date(d, { weekday: 'long' })}">${date(d, { weekday: 'short' })}</button>${band(d, L.dayStart(d, 1), now)}`).join('')}<span></span>${ticks}</div>
+    <div class="btns"><button class="btn" data-act="review">Review ${weekOff === 0 ? 'this' : 'that'} week</button></div>
     <h2>Totals</h2><ul class="totals">${cats.map(c => {
       const t = sums[c.id] || 0, g = c.goalHours, share = g ? t / (g * L.HOUR) : t / (to - from);
       return `<li><div class="row"><strong>${esc(c.name)}</strong><span class="num">${dur(t)}${g ? ` of ${g}h` : ''}</span></div><div class="meter" aria-hidden="true"><i style="width:${Math.min(100, share * 100)}%;background:${c.color}"></i></div>${labelRows(byLabel[c.id])}</li>`;
@@ -133,6 +134,7 @@ function drawSetup() {
     <div class="btns"><button class="btn" data-act="new-cat">Add category</button></div>
     <h2>Labels</h2>${state.labels.length ? `<p class="soft small">Open a label to choose which categories it’s for.</p>${state.labels.map(labelRow).join('')}` : '<p class="soft">Use labels to say what an entry was for, like a course or a type of work. You can choose which categories each one is for.</p>'}
     <div class="btns"><button class="btn" data-act="new-label">Add label</button></div>
+    ${alertsSection()}
     <h2>Backup</h2><p>Your data is only on this phone. Save a backup to Files or iCloud now and then.</p>
     <p class="soft small">${last ? `Last backup ${date(last, { day: 'numeric', month: 'long', year: 'numeric' })}` : 'No backup yet'}</p>
     <div class="btns"><button class="btn main" data-act="backup">Save backup</button><button class="btn" data-act="restore">Restore backup</button><button class="btn" data-act="csv">Export spreadsheet</button></div>`;
@@ -260,24 +262,27 @@ function entrySheet(entry, isNew) {
 function catSheet(c) {
   const isNew = !c;
   const used = new Set(state.categories.map(x => x.color));
-  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], goalHours: null, archived: false };
+  c = c || { id: L.id(), name: '', color: L.COLORS.find(x => !used.has(x)) || L.COLORS[4], goalHours: null, alertHours: 3, archived: false };
   openSheet(`<h2>${isNew ? 'Add category' : 'Edit category'}</h2>
     <label>Name<input name="name" maxlength="30" value="${esc(c.name)}"></label>
     <fieldset class="mixer"><legend>Colour</legend><div class="preview paint" aria-hidden="true"></div>
       ${['Red', 'Green', 'Blue'].map((n, i) => `<div class="channel"><span>${n}</span><input type="range" min="0" max="255" value="${L.toRgb(c.color)[i]}" aria-label="${n} slider"><input class="num" inputmode="numeric" maxlength="3" value="${L.toRgb(c.color)[i]}" aria-label="${n} value, 0 to 255"></div>`).join('')}</fieldset>
     <label>Weekly goal in hours (optional)<input name="goal" inputmode="decimal" value="${c.goalHours ?? ''}"></label>
+    <label>Ask if it’s still going after, in hours (optional)<input name="alert" inputmode="decimal" value="${c.alertHours ?? ''}"></label>
     <p class="msg bad" role="alert"></p>
     <div class="btns"><button class="btn main">Save category</button>${cancel}${isNew ? '' : `<button type="button" class="btn" data-act="archive" data-id="${esc(c.id)}">${c.archived ? 'Restore category' : 'Archive category'}</button>`}</div>`,
   f => {
     const name = f.name.value.trim(), raw = f.goal.value.trim().replace(',', '.'), goal = raw ? Number(raw) : null;
+    const rawAlert = f.alert.value.trim().replace(',', '.'), alertHours = rawAlert ? Number(rawAlert) : null;
     const msg = f.querySelector('.msg');
     if (!name) return msg.textContent = 'Give the category a name.';
     const rgb = mixerValue(f);
     if (!rgb) return msg.textContent = 'Red, green and blue each need a whole number from 0 to 255.';
     if (goal !== null && !(goal > 0 && goal <= 168)) return msg.textContent = 'Enter a goal between 0 and 168 hours, or leave it empty.';
+    if (alertHours !== null && !(alertHours >= 0.1 && alertHours <= 48)) return msg.textContent = 'Enter a limit between 0.1 and 48 hours, or leave it empty for none.';
     sheet.close();
     change(() => {
-      const next = { ...c, name, color: L.toHex(rgb), goalHours: goal };
+      const next = { ...c, name, color: L.toHex(rgb), goalHours: goal, alertHours };
       if (isNew) state.categories.push(next); else state.categories = state.categories.map(x => x.id === c.id ? next : x);
     }, 'Category saved');
   }, wireMixer);
@@ -353,6 +358,7 @@ function switchTo(fn) {
 }
 
 const acts = {
+  ...alertActs,
   start: d => switchTo(() => stopText(L.start(state, d.id, Date.now()))),
   stop: () => switchTo(() => stopText(L.stop(state, Date.now()))),
   edit: d => { const e = state.entries.find(x => x.id === d.id); if (e) entrySheet(e, false); },
@@ -472,14 +478,21 @@ view.addEventListener('toggle', ev => { if (ev.target.id === 'archived') archive
 // The clock is worked out from the saved start time, so closing the app never loses time.
 setInterval(() => {
   const now = Date.now();
-  if (L.dayStart(now) !== drawnDay) return draw();
+  if (L.dayStart(now) !== drawnDay && !document.activeElement?.dataset.note) return draw();
   const r = L.running(state), el = $('#clock');
   if (r && el) el.textContent = clock(now - r.start);
   if (el && now % L.MIN < 1000) $('#today-band').innerHTML = band(L.dayStart(now), L.dayStart(now, 1), now);
 }, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open) draw(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  syncAlerts(true);
+  if (sheet.open) return;
+  if (!document.activeElement?.dataset.note) draw(); // don't interrupt a note being written
+  checkTimer();
+});
 window.addEventListener('storage', ev => { if (ev.key === KEY) { state = load(); draw(); } });
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 draw();
+startAlerts();
