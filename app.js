@@ -126,7 +126,7 @@ function labelRows(m) {
 
 function drawSetup() {
   const last = Number(localStorage.getItem(BACKUP_KEY));
-  const row = c => `<li class="split" data-cat="${esc(c.id)}"><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button><button class="grip" aria-label="Move ${esc(c.name)}. Drag, or use the up and down arrow keys."></button></li>`;
+  const row = c => `<li class="split" data-cat="${esc(c.id)}"><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span><span class="soft small">${c.goalHours ? `${c.goalHours}h a week` : 'No goal'}</span></button><button class="grip" aria-label="Move ${esc(c.name)}. Hold and drag, or use the up and down arrow keys."></button></li>`;
   const archived = state.categories.filter(c => c.archived);
   const archivedRow = c => `<li class="split"><button data-act="cat" data-id="${esc(c.id)}"><span class="chip" style="background:${c.color}"></span><span class="name">${esc(c.name)}</span></button><button class="restore" data-act="archive" data-id="${esc(c.id)}" aria-label="Restore ${esc(c.name)}">Restore</button></li>`;
   return `<h1>Setup</h1><h2>Categories</h2><ul class="cats" id="order">${state.categories.filter(c => !c.archived).map(row).join('')}</ul>
@@ -432,15 +432,19 @@ function saveOrder() {
   if (ids.every((x, i) => state.categories[i] && state.categories[i].id === x)) return;
   change(() => L.reorder(state, ids), 'Order saved');
 }
+// By touch, a row is picked up by holding its bars still for a moment. A swipe that starts there scrolls as usual.
+const HOLD = 200, SLOP = 8;
+let holding = null; // the row being dragged
 view.addEventListener('pointerdown', ev => {
   const grip = ev.target.closest('.grip');
-  if (!grip || !ev.isPrimary || ev.button) return;
-  ev.preventDefault();
+  if (!grip || !ev.isPrimary || ev.button || holding) return;
   const li = grip.closest('li');
   let from = ev.clientY;
-  li.classList.add('dragging');
+  const lift = () => { holding = li; li.classList.add('dragging'); };
+  const wait = ev.pointerType === 'mouse' ? lift() : setTimeout(lift, HOLD);
   const move = e => {
     if (e.pointerId !== ev.pointerId) return;
+    if (holding !== li) { if (Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) > SLOP) end(e); return; }
     // Move the neighbours around the held row. The held row stays put in the page, or the touch would be lost.
     for (;;) {
       const prev = li.previousElementSibling, next = li.nextElementSibling, by = e.clientY - from;
@@ -451,12 +455,18 @@ view.addEventListener('pointerdown', ev => {
   };
   const end = e => {
     if (e.pointerId !== ev.pointerId) return;
+    clearTimeout(wait);
     removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+    if (holding !== li) return;
+    holding = null;
     li.classList.remove('dragging'); li.style.transform = '';
     saveOrder();
   };
   addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
 });
+// Keeps the page still while a row is held. It has to be in place before the touch starts.
+view.addEventListener('touchmove', ev => { if (holding) ev.preventDefault(); }, { passive: false });
+view.addEventListener('contextmenu', ev => { if (ev.target.closest('.grip')) ev.preventDefault(); });
 view.addEventListener('keydown', ev => {
   const grip = ev.target.closest('.grip');
   if (!grip || !['ArrowUp', 'ArrowDown'].includes(ev.key)) return;

@@ -141,7 +141,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .cats .split { display: flex; border-bottom: 1px solid var(--line); }
 .cats .split button { flex: 1; min-width: 0; border: 0; }
 .cats .split .restore { flex: none; width: auto; padding: 0 0 0 16px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-.cats .split .grip { flex: none; width: 48px; justify-content: flex-end; touch-action: none; cursor: grab; -webkit-touch-callout: none; }
+.cats .split .grip { flex: none; width: 48px; justify-content: flex-end; touch-action: pan-y; cursor: grab; -webkit-touch-callout: none; }
 .grip::before { content: ''; width: 20px; height: 14px; border: solid var(--soft); border-width: 2.5px 0; background: linear-gradient(var(--soft), var(--soft)) center / 100% 2.5px no-repeat; }
 .cats .dragging { position: relative; z-index: 1; background: var(--raised); box-shadow: 0 0 0 4px var(--raised), 0 6px 18px 4px rgb(12 15 35 / .3); }
 .btn { min-height: 48px; padding: 0 18px; border-radius: 10px; font-weight: 700; background: var(--raised); border: 1px solid var(--line); }
