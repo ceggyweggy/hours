@@ -46,6 +46,7 @@ Don't delete the Home Screen icon to force an update: that deletes your entries.
 | `alerts.js` | Alert settings, the long-timer question and the weekly review |
 | `style.css` | Colours and layout |
 | `sw.js` | Makes the app work offline and shows alerts |
+| `tests/` | Checks to run before publishing a change. See `tests/README.md` |
 | `server/` | The Cloudflare Worker that sends alerts |
 
 ## Data format

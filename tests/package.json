@@ -1,0 +1,12 @@
+{
+  "name": "hours-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node run.mjs" },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "http_ece": "^1.2.1",
+    "miniflare": "^4.20260730.0",
+    "playwright": "1.63.0"
+  }
+}
