@@ -119,6 +119,11 @@ details[open] > summary::before { transform: rotate(45deg); }
 .steps { margin: 10px 0 16px; padding-left: 24px; }
 .steps li { padding: 3px 0; }
 .review .dot { display: inline-block; margin-right: 10px; vertical-align: -1px; }
+.review .by-label { padding-left: 24px; }
+.review .by-label li { align-items: baseline; }
+.review .by-label .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.review .by-label .change { flex: none; font-size: 14px; }
+.review .by-label .time { flex: none; min-width: 58px; text-align: right; color: var(--ink); }
 .last-note { margin: 2px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-note { margin: 24px 0 6px; font-size: 20px; line-height: 1.25; }
 .review-note textarea { font-size: 17px; margin-top: 8px; resize: vertical; }

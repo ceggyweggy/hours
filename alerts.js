@@ -285,15 +285,24 @@ function drawReview(now) {
   // An unfinished week is compared with the same point in the week before.
   const lastFrom = L.weekStart(reviewAt, -1), lastTo = current ? L.dayStart(end, -7) + (end - L.dayStart(end)) : from;
   const sums = L.totals(state, from, to, now), last = L.totals(state, lastFrom, lastTo, now);
+  const labels = L.labelTotals(state, from, to, now), lastLabels = L.labelTotals(state, lastFrom, lastTo, now);
   const total = o => Object.values(o).reduce((a, b) => a + b, 0), hasLast = total(last) > 0, blank = Math.max(0, end - from - total(sums));
   const diff = d => Math.abs(d) < L.MIN ? 'No change' : `${dur(Math.abs(d))} ${d > 0 ? 'more' : 'less'}`;
   const key = L.weekKey(from), lastNote = state.reviews[L.weekKey(lastFrom)];
-  const row = (name, color, t, d, goal) => `<li><div class="row"><strong><span class="dot" style="background:${color}"></span>${name}</strong><span class="num">${dur(t)}${goal ? ` of ${goal}h` : ''}</span></div>${hasLast ? `<div class="row soft small"><span></span><span class="num">${diff(d)}</span></div>` : ''}</li>`;
+  // Labels used in either week, so one that dropped to nothing still shows.
+  const labelList = cid => {
+    const m = labels[cid] || new Map(), was = lastLabels[cid] || new Map(), names = [...new Set([...m.keys(), ...was.keys()])];
+    if (!names.some(l => l !== null)) return '';
+    names.sort((a, b) => (a === null) - (b === null) || (m.get(b) || 0) - (m.get(a) || 0) || (was.get(b) || 0) - (was.get(a) || 0));
+    return `<ul class="by-label">${names.map(l => `<li><span class="name">${l === null ? 'No label' : esc(l)}</span>${hasLast ? `<span class="num change">${diff((m.get(l) || 0) - (was.get(l) || 0))}</span>` : ''}<span class="num time">${dur(m.get(l) || 0)}</span></li>`).join('')}</ul>`;
+  };
+  const row = (name, color, t, d, goal, list = '') => `<li><div class="row"><strong><span class="dot" style="background:${color}"></span>${name}</strong><span class="num">${dur(t)}${goal ? ` of ${goal}h` : ''}</span></div>${hasLast ? `<div class="row soft small"><span></span><span class="num">${diff(d)}</span></div>` : ''}${list}</li>`;
   return `<div class="head"><div><h1>Weekly review</h1><span class="soft">${date(from, { day: 'numeric', month: 'short' })} to ${date(L.dayStart(from, 6), { day: 'numeric', month: 'short' })}</span></div><button class="link" data-tab="week">Done</button></div>
     ${lastNote ? `<p class="soft small">Your note from the week before</p><p class="last-note">${esc(lastNote)}</p>` : ''}
-    <ul class="totals review">${state.categories.filter(c => !c.archived || sums[c.id]).map(c => row(esc(c.name), c.color, sums[c.id] || 0, (sums[c.id] || 0) - (last[c.id] || 0), c.goalHours)).join('')}
+    <ul class="totals review">${state.categories.filter(c => !c.archived || sums[c.id]).map(c => row(esc(c.name), c.color, sums[c.id] || 0, (sums[c.id] || 0) - (last[c.id] || 0), c.goalHours, labelList(c.id))).join('')}
     ${row('Not logged', 'var(--track)', blank, blank - Math.max(0, lastTo - lastFrom - total(last)))}</ul>
     ${hasLast ? `<p class="soft small">Compared with ${current ? 'the same point in ' : ''}the week before.</p>` : ''}
+    ${L.slices(state, from, to, now).some(x => x.entry.labels.length > 1) ? '<p class="soft small">An entry with two labels counts under both, so labels can add up to more than the category.</p>' : ''}
     <label class="review-note">What will you change next week?<textarea data-note="${key}" rows="4" maxlength="2000">${esc(state.reviews[key] || '')}</textarea></label><p class="soft small">Saved as you type.</p>`;
 }
 document.addEventListener('input', ev => {
